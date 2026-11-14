@@ -80,15 +80,17 @@ fuzz:
 scale:
 	$(GO_RUN) go test -count=1 -tags scale -run TestScale -timeout 15m -v ./internal/cli/
 
-# End-to-end against real Prometheus and VictoriaMetrics (docker compose).
+# End-to-end against a real Prometheus and a real VictoriaMetrics (docker
+# compose). The stack is torn down afterwards, whatever the outcome.
 e2e: build-linux
 	./demo/e2e.sh
 
 demo: build-linux
 	./demo/demo.sh
 
+# Sweeps the stack after an interrupted run.
 demo-down:
-	docker compose -p cardinalityd-demo -f demo/docker-compose.yml down -v --remove-orphans
+	docker compose -f demo/docker-compose.yml --profile tool --profile test down -v --remove-orphans
 
 .PHONY: build-linux
 build-linux:

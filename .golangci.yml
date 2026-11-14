@@ -1,7 +1,7 @@
 version: "2"
 run:
   timeout: 5m
-  build-tags: [scale]
+  build-tags: [scale, e2e]
 linters:
   default: standard
   enable:
@@ -34,7 +34,9 @@ linters:
         - {name: context-as-argument}
     gocritic:
       enabled-tags: [diagnostic, performance, style]
-      disabled-checks: [whyNoLint]
+      # hugeParam: option and report structs are passed by value on purpose —
+      # constructors and pure functions that cannot mutate their caller's copy.
+      disabled-checks: [whyNoLint, hugeParam]
     staticcheck:
       checks: [all]
     nolintlint:

@@ -1,0 +1,75 @@
+# Demo and end-to-end stack: a static /metrics endpoint, a Prometheus that
+# scrapes it and a VictoriaMetrics that receives the same data by import.
+# Nothing is published on the host; everything talks over the compose network.
+name: cardinalityd-demo
+
+services:
+  target:
+    image: nginx:1.31.8-alpine
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./.work/www:/www:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/metrics"]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=1h
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      target:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.156.0
+    command:
+      - -retentionPeriod=1d
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8428/health"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+  # Runs the freshly built binary: docker compose run --rm cardinalityd <args>
+  cardinalityd:
+    profiles: [tool]
+    image: busybox:1.38.0
+    entrypoint: ["/usr/local/bin/cardinalityd"]
+    volumes:
+      - ../bin/cardinalityd-linux:/usr/local/bin/cardinalityd:ro
+      - ./teams.yaml:/etc/cardinalityd/teams.yaml:ro
+
+  # Runs the Go end-to-end tests against the live backends.
+  e2e:
+    profiles: [test]
+    image: ${GO_IMAGE:-golang:1.27.4-bookworm}
+    working_dir: /src
+    environment:
+      GOFLAGS: -buildvcs=false
+      E2E_SCRAPE_URL: http://target:8080/metrics
+      E2E_PROMETHEUS_URL: http://prometheus:9090
+      E2E_VICTORIAMETRICS_URL: http://victoriametrics:8428
+      E2E_SEED: ${E2E_SEED:-1}
+      E2E_SCALE: ${E2E_SCALE:-2000}
+    volumes:
+      - ..:/src
+      - cardinalityd-gomod:/go/pkg/mod
+      - cardinalityd-gocache:/root/.cache/go-build
+    command: ["go", "test", "-count=1", "-tags", "e2e", "-v", "./test/e2e/"]
+
+volumes:
+  cardinalityd-gomod:
+    external: true
+  cardinalityd-gocache:
+    external: true

@@ -1,0 +1,13 @@
+# Ownership rules for the demo: first match wins.
+version: 1
+default: unowned
+rules:
+  - owner: payments
+    match:
+      __name__: ["fixture_numeric_*", "fixture_path_*"]
+  - owner: edge
+    match:
+      __name__: ["fixture_http_*", "fixture_request_*", "fixture_ip_*"]
+  - owner: platform
+    match:
+      env: [prod]
