@@ -134,8 +134,11 @@ func (c *collector) handle(ev *event) error {
 	return nil
 }
 
+// warn records a per-metric warning. The name is bounded as well: with a
+// ranking taken from the backend it is server text like any other.
 func (c *collector) warn(metric, text string) {
-	c.stats.Warnings = append(c.stats.Warnings, fmt.Sprintf("metric %q: %s", metric, clip(text, maxErrorText)))
+	c.stats.Warnings = append(c.stats.Warnings,
+		fmt.Sprintf("metric %q: %s", clip(metric, maxServerText), clip(text, maxErrorText)))
 }
 
 // result fails the run only when every metric failed, with the error of the
@@ -144,5 +147,5 @@ func (c *collector) result() error {
 	if c.failed < len(c.targets) {
 		return nil
 	}
-	return fmt.Errorf("metric %q: %w", c.targets[c.firstIdx].name, boundedError{c.firstErr})
+	return fmt.Errorf("metric %q: %w", clip(c.targets[c.firstIdx].name, maxServerText), boundedError{c.firstErr})
 }

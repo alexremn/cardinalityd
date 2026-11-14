@@ -2,6 +2,7 @@ package promapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -206,5 +207,25 @@ func TestStream_SummaryOutcomesStayVisible(t *testing.T) {
 	}
 	if !slices.Equal(stats.Warnings, want) {
 		t.Errorf("warnings = %q\nwant       %q", stats.Warnings, want)
+	}
+}
+
+func TestWarningsBoundTheMetricName(t *testing.T) {
+	// Arrange: a collector as Stream builds it, with a name a hostile
+	// backend could have put into its metric list.
+	long := strings.Repeat("m", 10_000)
+	c := &collector{targets: []target{{name: long}}, stats: &source.Stats{}}
+
+	// Act
+	c.warn(long, "boom")
+	c.failed, c.firstErr = 1, errors.New("boom")
+	err := c.result()
+
+	// Assert
+	if got := len(c.stats.Warnings[0]); got > maxServerText+maxErrorText {
+		t.Errorf("warning is %d bytes long", got)
+	}
+	if err == nil || len(err.Error()) > maxServerText+maxErrorText {
+		t.Errorf("error is unbounded: %d bytes", len(err.Error()))
 	}
 }
