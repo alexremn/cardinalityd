@@ -141,6 +141,7 @@
       "confidence": 0.95,
       "match_ratio": 1,
       "distinct_values": 1000,
+      "distinct_values_exact": true,
       "examples": [
         "0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11",
         "3a1f9f42-77c1-4d0b-8a3e-5a7d1c9e2b44",

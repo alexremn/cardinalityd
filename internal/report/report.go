@@ -115,15 +115,17 @@ type Value struct {
 
 // Finding flags a label whose values look unbounded.
 type Finding struct {
-	Metric         string   `json:"metric"`
-	Label          string   `json:"label"`
-	Name           string   `json:"name"`
-	Confidence     float64  `json:"confidence"`
-	MatchRatio     float64  `json:"match_ratio"`
-	DistinctValues uint64   `json:"distinct_values"`
-	Examples       []string `json:"examples"`
-	Reason         string   `json:"reason"`
-	SuggestedFix   Fix      `json:"suggested_fix"`
+	Metric         string  `json:"metric"`
+	Label          string  `json:"label"`
+	Name           string  `json:"name"`
+	Confidence     float64 `json:"confidence"`
+	MatchRatio     float64 `json:"match_ratio"`
+	DistinctValues uint64  `json:"distinct_values"`
+	// DistinctValuesExact is false when DistinctValues is an estimate.
+	DistinctValuesExact bool     `json:"distinct_values_exact"`
+	Examples            []string `json:"examples"`
+	Reason              string   `json:"reason"`
+	SuggestedFix        Fix      `json:"suggested_fix"`
 }
 
 // Fix is the remediation proposed for a finding.
@@ -160,11 +162,9 @@ type Input struct {
 	Now         time.Time
 	SourceType  string
 	// Target must already be free of credentials.
-	Target   string
-	Stats    source.Stats
-	Snapshot analyze.Snapshot
-	// Limit keeps the N metrics with the most series; zero keeps all.
-	Limit          int
+	Target         string
+	Stats          source.Stats
+	Snapshot       analyze.Snapshot
 	Estimator      Estimator
 	Currency       string
 	PricingVersion int
@@ -177,9 +177,6 @@ type Input struct {
 // Build assembles the report. It is a pure function of its input.
 func Build(in Input) Report {
 	stats := in.Snapshot.Metrics
-	if in.Limit > 0 && len(stats) > in.Limit {
-		stats = stats[:in.Limit]
-	}
 	var analyzed uint64
 	for i := range stats {
 		analyzed += stats[i].Series
@@ -287,14 +284,15 @@ func buildFindings(m *analyze.MetricStats, opts heuristics.Options) []Finding {
 		for _, f := range found {
 			s := fix.Suggest(m.Name, l.Name, f)
 			out = append(out, Finding{
-				Metric:         m.Name,
-				Label:          l.Name,
-				Name:           f.Heuristic,
-				Confidence:     f.Confidence,
-				MatchRatio:     f.MatchRatio,
-				DistinctValues: l.Distinct,
-				Examples:       nonNil(f.Examples),
-				Reason:         f.Reason,
+				Metric:              m.Name,
+				Label:               l.Name,
+				Name:                f.Heuristic,
+				Confidence:          f.Confidence,
+				MatchRatio:          f.MatchRatio,
+				DistinctValues:      l.Distinct,
+				DistinctValuesExact: l.DistinctExact,
+				Examples:            nonNil(f.Examples),
+				Reason:              f.Reason,
 				SuggestedFix: Fix{
 					Action:         string(f.Action),
 					Recommendation: s.Recommendation,
@@ -353,11 +351,6 @@ func Suggestions(r Report, metric string) []fix.Suggestion {
 		}))
 	}
 	return out
-}
-
-// HasMetric reports whether the report covers the metric.
-func HasMetric(r Report, metric string) bool {
-	return slices.ContainsFunc(r.Metrics, func(m Metric) bool { return m.Name == metric })
 }
 
 // nonNil copies s into a slice that encodes as [] rather than null when

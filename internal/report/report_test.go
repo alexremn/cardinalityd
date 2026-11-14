@@ -247,23 +247,6 @@ func TestBuild_NoOwnersWithoutAttribution(t *testing.T) {
 	}
 }
 
-func TestBuild_Limit(t *testing.T) {
-	in := input()
-	in.Limit = 1
-
-	r := Build(in)
-
-	if len(r.Metrics) != 1 || r.Metrics[0].Name != "app_requests_total" {
-		t.Fatalf("metrics = %+v, want only the largest", r.Metrics)
-	}
-	if r.Summary.AnalyzedSeries != 1000 || r.Summary.AnalyzedMetrics != 1 || r.Summary.TotalSeries != 2000 {
-		t.Errorf("summary = %+v", r.Summary)
-	}
-	if len(r.Owners) != 2 {
-		t.Errorf("owners = %+v, want only those of the kept metric", r.Owners)
-	}
-}
-
 func TestBuild_TotalNeverBelowAnalyzed(t *testing.T) {
 	in := input()
 	in.Stats.TotalSeries = 5 // a backend total that lags behind the stream
@@ -342,7 +325,7 @@ func TestSortFindings(t *testing.T) {
 	}
 }
 
-func TestSuggestionsAndHasMetric(t *testing.T) {
+func TestSuggestions(t *testing.T) {
 	r := Build(input())
 
 	s := Suggestions(r, "app_requests_total")
@@ -354,9 +337,6 @@ func TestSuggestionsAndHasMetric(t *testing.T) {
 	}
 	if got := Suggestions(r, "app_queue_depth"); got == nil || len(got) != 0 {
 		t.Errorf("suggestions for a clean metric = %#v, want empty non-nil", got)
-	}
-	if !HasMetric(r, "app_queue_depth") || HasMetric(r, "nope") {
-		t.Error("HasMetric is wrong")
 	}
 }
 
@@ -430,7 +410,7 @@ func TestSchema_RejectsContractViolations(t *testing.T) {
 
 func TestWriteAnalyze_Golden(t *testing.T) {
 	var buf bytes.Buffer
-	if err := WriteAnalyze(&buf, Build(input())); err != nil {
+	if err := WriteAnalyze(&buf, Build(input()), 0); err != nil {
 		t.Fatal(err)
 	}
 	golden(t, "analyze.golden.txt", buf.Bytes())
@@ -459,6 +439,52 @@ func TestWriteTop_LimitsRows(t *testing.T) {
 	}
 }
 
+func TestWriteAnalyze_LimitsRows(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteAnalyze(&buf, Build(input()), 1); err != nil {
+		t.Fatal(err)
+	}
+
+	out := buf.String()
+	if strings.Contains(out, "#2 ") || strings.Contains(out, "app_queue_depth") {
+		t.Errorf("only the first metric must be detailed with rows=1:\n%s", out)
+	}
+	if !strings.Contains(out, "… 2 more metrics not shown") {
+		t.Errorf("missing the hidden-rows note:\n%s", out)
+	}
+	if !strings.Contains(out, "Findings: 1") || !strings.Contains(out, "request_id") {
+		t.Errorf("findings must still be listed in full:\n%s", out)
+	}
+}
+
+func TestTables_MarkEstimatedDistinctCounts(t *testing.T) {
+	in := input()
+	// The queue label is sketched; give it values that produce a finding.
+	in.Snapshot.Metrics[1].Labels[0].Sample = uuidSample()
+	in.Snapshot.Metrics[1].Labels[0].Series = 250_000
+	r := Build(in)
+
+	var found *Finding
+	for i := range r.Findings {
+		if r.Findings[i].Label == "queue" {
+			found = &r.Findings[i]
+		}
+	}
+	if found == nil {
+		t.Fatalf("no finding on the sketched label: %+v", r.Findings)
+	}
+	if found.DistinctValuesExact {
+		t.Error("the finding claims an exact count for a sketched label")
+	}
+	var buf bytes.Buffer
+	if err := WriteTop(&buf, r, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "~250,000") {
+		t.Errorf("the estimate is not marked in the table:\n%s", buf.String())
+	}
+}
+
 func TestTables_NeutraliseHostileText(t *testing.T) {
 	in := input()
 	hostile := "evil\x1b[31m\nINJECTED\r\u202e"
@@ -472,7 +498,7 @@ func TestTables_NeutraliseHostileText(t *testing.T) {
 	r := Build(in)
 
 	for name, write := range map[string]func(*bytes.Buffer) error{
-		"analyze": func(b *bytes.Buffer) error { return WriteAnalyze(b, r) },
+		"analyze": func(b *bytes.Buffer) error { return WriteAnalyze(b, r, 0) },
 		"top":     func(b *bytes.Buffer) error { return WriteTop(b, r, 0) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -503,7 +529,7 @@ func TestTables_EmptyReport(t *testing.T) {
 	r := Build(in)
 
 	var analyzeOut, topOut bytes.Buffer
-	if err := WriteAnalyze(&analyzeOut, r); err != nil {
+	if err := WriteAnalyze(&analyzeOut, r, 0); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteTop(&topOut, r, 20); err != nil {
@@ -527,7 +553,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
 func TestTables_ReportWriteErrors(t *testing.T) {
 	r := Build(input())
 
-	if err := WriteAnalyze(failingWriter{}, r); err == nil {
+	if err := WriteAnalyze(failingWriter{}, r, 0); err == nil {
 		t.Error("WriteAnalyze swallowed the write error")
 	}
 	if err := WriteTop(failingWriter{}, r, 0); err == nil {

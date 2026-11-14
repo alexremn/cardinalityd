@@ -20,12 +20,17 @@ const (
 	unownedLabel   = "(unowned)"
 )
 
-// WriteAnalyze renders the per-metric, per-label view.
-func WriteAnalyze(w io.Writer, r Report) error {
+// WriteAnalyze renders the per-metric, per-label view. rows limits the
+// metrics shown; zero shows every metric in the report.
+func WriteAnalyze(w io.Writer, r Report, rows int) error {
 	bw := bufio.NewWriter(w)
 	writeHeader(bw, r)
-	for i := range r.Metrics {
-		m := &r.Metrics[i]
+	shown := r.Metrics
+	if rows > 0 && len(shown) > rows {
+		shown = shown[:rows]
+	}
+	for i := range shown {
+		m := &shown[i]
 		fmt.Fprintf(bw, "\n#%d %s  %s series (%s)  %s/month%s\n",
 			i+1, name(m.Name), output.Count(m.Series), output.Percent(m.Share),
 			output.USD(m.EstimatedMonthlyCostUSD), incompleteNote(m))
@@ -37,10 +42,19 @@ func WriteAnalyze(w io.Writer, r Report) error {
 			return err
 		}
 	}
+	writeHidden(bw, len(r.Metrics)-len(shown))
 	if err := writeFooter(bw, r); err != nil {
 		return err
 	}
 	return bw.Flush()
+}
+
+// writeHidden says how many metrics of the report a view left out, so a
+// shortened view is never mistaken for the whole report.
+func writeHidden(w io.Writer, hidden int) {
+	if hidden > 0 {
+		fmt.Fprintf(w, "\n… %d more metrics not shown; the findings below cover them too\n", hidden)
+	}
 }
 
 // WriteTop renders the one-line-per-metric ranking. rows limits the ranking;
@@ -81,12 +95,10 @@ func WriteTop(w io.Writer, r Report, rows int) error {
 	if err := t.Write(bw); err != nil {
 		return err
 	}
-	if hidden := len(r.Metrics) - len(shown); hidden > 0 {
-		fmt.Fprintf(bw, "… %d more metrics not shown\n", hidden)
-	}
 	if incomplete {
 		fmt.Fprintln(bw, "* incomplete: the backend truncated this metric, its label statistics cover a subset")
 	}
+	writeHidden(bw, len(r.Metrics)-len(shown))
 	if err := writeOwners(bw, r); err != nil {
 		return err
 	}
@@ -206,7 +218,7 @@ func writeFooter(w io.Writer, r Report) error {
 				example = f.Examples[0]
 			}
 			t.Row(f.Metric, f.Label, f.Name, wholePercent(f.Confidence),
-				output.Count(f.DistinctValues), example, f.SuggestedFix.Action)
+				approx(!f.DistinctValuesExact)+output.Count(f.DistinctValues), example, f.SuggestedFix.Action)
 		}
 		if err := t.Write(w); err != nil {
 			return err

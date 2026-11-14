@@ -144,7 +144,7 @@
     "finding": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["metric", "label", "name", "confidence", "match_ratio", "distinct_values", "examples", "reason", "suggested_fix"],
+      "required": ["metric", "label", "name", "confidence", "match_ratio", "distinct_values", "distinct_values_exact", "examples", "reason", "suggested_fix"],
       "properties": {
         "metric": {"type": "string"},
         "label": {"type": "string"},
@@ -152,6 +152,7 @@
         "confidence": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
         "match_ratio": {"$ref": "#/$defs/ratio", "description": "Part of the sampled values that matched."},
         "distinct_values": {"$ref": "#/$defs/count"},
+        "distinct_values_exact": {"type": "boolean", "description": "False when distinct_values is an estimate."},
         "examples": {"type": "array", "items": {"type": "string"}},
         "reason": {"type": "string"},
         "suggested_fix": {
