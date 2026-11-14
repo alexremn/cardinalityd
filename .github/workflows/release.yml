@@ -1,0 +1,76 @@
+name: release
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      # Full history: the on-main check needs main's commits, not just the tag's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag and require the tagged commit on main
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          [[ "$TAG" =~ $re ]] || { echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[-prerelease]"; exit 1; }
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$SHA" FETCH_HEAD \
+            || { echo "::error::$SHA is not on main; refusing to release"; exit 1; }
+
+      - name: Refuse to overwrite an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists; delete it first if this rerun is intended"
+            exit 1
+          fi
+
+      - run: make check
+
+      - run: make dist VERSION="$TAG"
+
+      # Before the release: if the push fails, the job can simply be re-run,
+      # because no release exists yet to trip the guard above.
+      - name: Build and push multi-platform image
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REGISTRY_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${OWNER,,}/cardinalityd"
+          tags=("$image:${TAG#v}")
+          [[ "$TAG" == *-* ]] || tags+=("$image:latest")
+          echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker buildx create --name release --driver docker-container --use
+          make image VERSION="$TAG" IMAGE_TAGS="${tags[*]}" \
+            IMAGE_FLAGS="--builder release --platform linux/amd64,linux/arm64 --push"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          flags=()
+          [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --title "$TAG" --verify-tag --generate-notes "${flags[@]}"

@@ -23,6 +23,17 @@ jobs:
       - run: make cover
       - run: make build
 
+  # Dry run of the release path, so breakage shows up before a tag is pushed.
+  release-dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make dist VERSION=v0.0.0-ci
+      - run: cd dist && sha256sum -c checksums.txt
+      - run: make image VERSION=v0.0.0-ci
+      - run: make image-check VERSION=v0.0.0-ci
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -2,12 +2,18 @@
 # NATIVE=1 runs the same commands on the host (for use inside a container).
 
 MODULE     := github.com/alexremn/cardinalityd
-GO_IMAGE   ?= golang:1.27.4-bookworm
+# The Go toolchain version lives in the Dockerfile (ARG GO_IMAGE); read it from there.
+GO_IMAGE   ?= $(shell sed -n 's/^ARG GO_IMAGE=//p' Dockerfile)
+# The demo and e2e scripts run the same toolchain.
+export GO_IMAGE
 LINT_IMAGE ?= golangci/golangci-lint:v2.15.0
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
-DATE    := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+# Build time = commit time, so builds of one commit are reproducible. Without
+# git (e.g. an exported tree) both fall back to the Unix epoch.
+EPOCH   := $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+DATE    := $(shell TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo 1970-01-01T00:00:00Z)
 LDFLAGS := -s -w \
 	-X $(MODULE)/internal/buildinfo.Version=$(VERSION) \
 	-X $(MODULE)/internal/buildinfo.Commit=$(COMMIT) \
@@ -37,7 +43,7 @@ GO_RUN   := $(DOCKER) $(GO_IMAGE)
 LINT_RUN := $(DOCKER) -v cardinalityd-lintcache:/root/.cache/golangci-lint $(LINT_IMAGE)
 endif
 
-.PHONY: build test cover vet fmt fmt-check lint check tidy fuzz scale e2e demo demo-down clean
+.PHONY: dist image image-check build test cover vet fmt fmt-check lint check tidy fuzz scale e2e demo demo-down clean
 
 build:
 	$(GO_RUN) env CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) \
@@ -97,6 +103,64 @@ demo-down:
 build-linux:
 	$(GO_RUN) env CGO_ENABLED=0 GOOS=linux \
 		go build -trimpath -ldflags '$(LDFLAGS)' -o bin/cardinalityd-linux ./cmd/cardinalityd
+
+# Release archives + checksums.txt in dist/, byte-for-byte reproducible for a
+# given commit and VERSION (sorted entries, fixed mtime/owner/mode, gzip -n).
+# The container has no zip(1); python3 writes the Windows archive instead.
+DIST_VERSION = $(patsubst v%,%,$(VERSION))
+
+define ZIP_PY
+import sys, time, zipfile
+out, stage, epoch = sys.argv[1:4]
+when = time.gmtime(max(int(epoch), 315532800))[:6]  # zip cannot store dates before 1980
+with zipfile.ZipFile(out, 'w') as z:
+    for name in sorted(['LICENSE', 'NOTICE', 'README.md', 'cardinalityd.exe']):
+        info = zipfile.ZipInfo(name, when)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        info.create_system = 3
+        info.external_attr = (0o755 if name.endswith('.exe') else 0o644) << 16
+        z.writestr(info, open(stage + '/' + name, 'rb').read())
+endef
+export ZIP_PY
+
+dist:
+	rm -rf dist && mkdir dist
+	$(GO_RUN) env LDFLAGS='$(LDFLAGS)' VER='$(DIST_VERSION)' EPOCH='$(EPOCH)' ZIP_PY="$$ZIP_PY" \
+		TZ=UTC LC_ALL=C CGO_ENABLED=0 \
+		sh -ec 'for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do \
+			os=$${t%/*}; arch=$${t#*/}; name=cardinalityd_$${VER}_$${os}_$${arch}; \
+			bin=cardinalityd; [ $$os = windows ] && bin=cardinalityd.exe; \
+			stage=$$(mktemp -d); \
+			GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$$LDFLAGS" -o $$stage/$$bin ./cmd/cardinalityd; \
+			cp LICENSE NOTICE README.md $$stage/; \
+			chmod 644 $$stage/LICENSE $$stage/NOTICE $$stage/README.md; chmod 755 $$stage/$$bin; \
+			if [ $$os = windows ]; then \
+				python3 -I -c "$$ZIP_PY" dist/$$name.zip $$stage $$EPOCH; \
+			else \
+				tar -C $$stage --sort=name --mtime=@$$EPOCH --owner=0 --group=0 --numeric-owner --format=gnu \
+					-cf - $$bin LICENSE NOTICE README.md | gzip -9n > dist/$$name.tar.gz; \
+			fi; \
+		done; \
+		cd dist && sha256sum *.tar.gz *.zip > checksums.txt'
+
+IMAGE_TAGS  ?= cardinalityd:$(VERSION)
+IMAGE_FLAGS ?= --load
+
+# Host-platform image by default. The release workflow overrides IMAGE_TAGS and
+# IMAGE_FLAGS (--platform ... --push), so the build args are defined once.
+image:
+	docker buildx build $(IMAGE_FLAGS) $(addprefix -t ,$(IMAGE_TAGS)) \
+		--build-arg GO_IMAGE=$(GO_IMAGE) --build-arg VERSION=$(VERSION) \
+		--build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) .
+
+# Smoke test of the built image: stamped version, a real report from stdin,
+# and a non-root user (the image has no shell, so read it from the config).
+image-check:
+	docker run --rm cardinalityd:$(VERSION) --version
+	printf '# TYPE up gauge\nup{job="a"} 1\nup{job="b"} 1\n' | \
+		docker run --rm -i cardinalityd:$(VERSION) analyze --source scrape --target -
+	@u=$$(docker image inspect --format '{{.Config.User}}' cardinalityd:$(VERSION)); \
+		echo "image user: $$u"; case "$$u" in ""|0|root|0:*|root:*) echo "image runs as root"; exit 1;; esac
 
 clean:
 	rm -rf bin dist coverage.txt
