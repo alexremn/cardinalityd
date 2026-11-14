@@ -12,6 +12,7 @@ package analyze
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -190,7 +191,13 @@ func (a *Analyzer) Snapshot() Snapshot {
 	sortMetrics(metrics)
 	var total uint64
 	for i := range metrics {
-		total += metrics[i].Series
+		// A backend can report any count; a total that wrapped around would
+		// be smaller than one of its parts.
+		if sum := total + metrics[i].Series; sum >= total {
+			total = sum
+		} else {
+			total = math.MaxUint64
+		}
 	}
 	return Snapshot{Metrics: metrics, Series: total}
 }

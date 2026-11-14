@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"flag"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -260,6 +261,18 @@ func TestBuild_TotalNeverBelowAnalyzed(t *testing.T) {
 		if m.Share > 1 {
 			t.Errorf("share of %s = %v, must not exceed 1", m.Name, m.Share)
 		}
+	}
+}
+
+func TestBuild_TotalsDoNotWrapAround(t *testing.T) {
+	in := input()
+	in.Snapshot.Metrics[0].Series = math.MaxUint64 - 10
+	in.Snapshot.Series = math.MaxUint64 - 10
+
+	r := Build(in)
+
+	if r.Summary.AnalyzedSeries != math.MaxUint64 || r.Summary.TotalSeries != math.MaxUint64 {
+		t.Errorf("summary = %+v: a total must not be smaller than one of its parts", r.Summary)
 	}
 }
 

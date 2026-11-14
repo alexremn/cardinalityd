@@ -179,7 +179,7 @@ func Build(in Input) Report {
 	stats := in.Snapshot.Metrics
 	var analyzed uint64
 	for i := range stats {
-		analyzed += stats[i].Series
+		analyzed = addSaturating(analyzed, stats[i].Series)
 	}
 	// A backend's own total can lag behind what was just streamed; shares
 	// must never exceed 1.
@@ -357,6 +357,16 @@ func Suggestions(r Report, metric string) []fix.Suggestion {
 // empty: the JSON contract promises arrays.
 func nonNil[T any](s []T) []T {
 	return append(make([]T, 0, len(s)), s...)
+}
+
+// addSaturating keeps a total from wrapping around when a backend reports
+// absurd counts: a total smaller than one of its parts would be worse than a
+// total pinned at the maximum.
+func addSaturating(a, b uint64) uint64 {
+	if sum := a + b; sum >= a {
+		return sum
+	}
+	return math.MaxUint64
 }
 
 func ratio(part, whole uint64) float64 {
