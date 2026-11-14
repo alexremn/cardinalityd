@@ -122,6 +122,11 @@ func nodeValues(n *yaml.Node) ([]string, error) {
 		}
 		return []string{s}, nil
 	case yaml.SequenceNode:
+		// An empty list would set nothing and leave the flag's default in
+		// place, the opposite of what it looks like.
+		if len(n.Content) == 0 {
+			return nil, fmt.Errorf("line %d: empty list; omit the key or list at least one value", n.Line)
+		}
 		out := make([]string, 0, len(n.Content))
 		for _, item := range n.Content {
 			if item.Kind != yaml.ScalarNode {

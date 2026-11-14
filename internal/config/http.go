@@ -1,13 +1,16 @@
 package config
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,8 +22,10 @@ const (
 
 // HTTP configures the client built by NewHTTPClient.
 type HTTP struct {
-	// Timeout bounds one whole request including reading the body. Zero
-	// means no timeout.
+	// Timeout bounds the wait for the response headers and the longest a
+	// read of the response body may stall. It does not bound a body that
+	// keeps arriving, so a large response is never cut off for being large.
+	// Zero means no timeout.
 	Timeout time.Duration
 	// BearerToken, when set, is sent as "Authorization: Bearer <token>".
 	BearerToken string
@@ -52,6 +57,7 @@ func NewHTTPClient(h HTTP) (*http.Client, error) {
 	tr := base.Clone()
 	tr.MaxIdleConnsPerHost = maxIdleConnsPerHost
 	tr.TLSClientConfig = tlsConfig
+	tr.ResponseHeaderTimeout = h.Timeout
 	return &http.Client{
 		Transport: &authTransport{
 			next:     tr,
@@ -59,9 +65,9 @@ func NewHTTPClient(h HTTP) (*http.Client, error) {
 			bearer:   h.BearerToken,
 			user:     h.BasicUser,
 			password: h.BasicPassword,
+			stall:    h.Timeout,
 		},
 		CheckRedirect: sameOrigin,
-		Timeout:       h.Timeout,
 	}, nil
 }
 
@@ -122,6 +128,8 @@ type authTransport struct {
 	bearer   string
 	user     string
 	password string
+	// stall is the longest one read of a response body may block.
+	stall time.Duration
 }
 
 func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -130,7 +138,10 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL == nil || req.Header == nil {
 		return t.next.RoundTrip(req)
 	}
-	out := req.Clone(req.Context())
+	// The request gets its own cancellation so that a stalled body can be
+	// abandoned; the body's Close releases it.
+	ctx, cancel := context.WithCancel(req.Context())
+	out := req.Clone(ctx)
 	for _, h := range t.headers {
 		out.Header.Set(h.Name, h.Value)
 	}
@@ -142,10 +153,45 @@ func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		out.SetBasicAuth(t.user, t.password)
 	}
 	resp, err := t.next.RoundTrip(out)
-	if resp != nil {
-		resp.Request = req // do not hand the credentialed copy to callers
+	if err != nil || resp == nil {
+		cancel()
+		return resp, err
 	}
-	return resp, err
+	resp.Request = req // do not hand the credentialed copy to callers
+	resp.Body = &watchedBody{ReadCloser: resp.Body, stall: t.stall, cancel: cancel}
+	return resp, nil
+}
+
+// watchedBody abandons a response whose body stops arriving. Only the time
+// spent waiting inside a read counts: a consumer that is slow to ask for
+// more is not a stalled server.
+type watchedBody struct {
+	io.ReadCloser
+	stall   time.Duration
+	cancel  context.CancelFunc
+	stalled atomic.Bool
+}
+
+func (b *watchedBody) Read(p []byte) (int, error) {
+	if b.stall <= 0 {
+		return b.ReadCloser.Read(p)
+	}
+	timer := time.AfterFunc(b.stall, func() {
+		b.stalled.Store(true)
+		b.cancel()
+	})
+	n, err := b.ReadCloser.Read(p)
+	timer.Stop()
+	if err != nil && b.stalled.Load() {
+		return n, fmt.Errorf("no data received for %s: %w", b.stall, err)
+	}
+	return n, err
+}
+
+func (b *watchedBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
 }
 
 // sameOrigin refuses redirects that leave the first request's scheme and

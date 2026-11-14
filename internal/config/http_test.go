@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"maps"
@@ -230,8 +231,8 @@ func TestNewHTTPClient_TransportSettings(t *testing.T) {
 	c := mustClient(t, HTTP{Timeout: 3 * time.Second})
 
 	// Assert
-	if c.Timeout != 3*time.Second {
-		t.Errorf("Timeout = %v", c.Timeout)
+	if c.Timeout != 0 {
+		t.Errorf("Client.Timeout = %v, want 0: it would cut off a large streamed body", c.Timeout)
 	}
 	at, ok := c.Transport.(*authTransport)
 	if !ok {
@@ -243,6 +244,9 @@ func TestNewHTTPClient_TransportSettings(t *testing.T) {
 	}
 	if tr.MaxIdleConnsPerHost != 32 {
 		t.Errorf("MaxIdleConnsPerHost = %d", tr.MaxIdleConnsPerHost)
+	}
+	if tr.ResponseHeaderTimeout != 3*time.Second {
+		t.Errorf("ResponseHeaderTimeout = %v, want the configured timeout", tr.ResponseHeaderTimeout)
 	}
 	if tr.TLSClientConfig == nil || tr.TLSClientConfig.MinVersion != tls.VersionTLS12 || tr.TLSClientConfig.InsecureSkipVerify {
 		t.Errorf("TLSClientConfig = %+v", tr.TLSClientConfig)
@@ -335,5 +339,107 @@ func TestNewHTTPClient_RejectsInvalidSettings(t *testing.T) {
 				t.Errorf("error %q leaks a credential", err)
 			}
 		})
+	}
+}
+
+func TestNewHTTPClient_SteadyBodyOutlastsTheTimeout(t *testing.T) {
+	// Arrange: the body takes four times the timeout in total, but never
+	// stalls for long. A large response must not fail for being large.
+	const chunks = 20
+	srv := newServer(t, false, func(w http.ResponseWriter, _ *http.Request) {
+		for range chunks {
+			fmt.Fprint(w, "chunk\n")
+			w.(http.Flusher).Flush()
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	c := mustClient(t, HTTP{Timeout: 100 * time.Millisecond})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+
+	// Assert
+	if err != nil || len(body) != chunks*len("chunk\n") {
+		t.Errorf("read %d bytes, error %v; want the whole body", len(body), err)
+	}
+}
+
+func TestNewHTTPClient_StalledBodyTimesOut(t *testing.T) {
+	// Arrange: headers and a first chunk arrive, then nothing.
+	srv := newServer(t, false, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "first")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+	c := mustClient(t, HTTP{Timeout: 100 * time.Millisecond})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	start := time.Now()
+	_, err = io.ReadAll(resp.Body)
+
+	// Assert
+	if err == nil || !strings.Contains(err.Error(), "no data received for 100ms") {
+		t.Errorf("error = %v, want the stall reported", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("gave up after %s, want about the timeout", elapsed)
+	}
+}
+
+func TestNewHTTPClient_SlowConsumerIsNotAStall(t *testing.T) {
+	// Arrange: the server sends everything at once; the reader pauses
+	// between reads for longer than the timeout.
+	srv := newServer(t, false, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, strings.Repeat("x", 1<<16))
+	})
+	c := mustClient(t, HTTP{Timeout: 50 * time.Millisecond})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Act
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	total := 0
+	buf := make([]byte, 1<<12)
+	for {
+		n, err := resp.Body.Read(buf)
+		total += n
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("read failed after %d bytes: %v", total, err)
+		}
+		if total == n { // pause once, after the first read
+			time.Sleep(150 * time.Millisecond)
+		}
+	}
+
+	// Assert
+	if total != 1<<16 {
+		t.Errorf("read %d bytes, want %d", total, 1<<16)
 	}
 }

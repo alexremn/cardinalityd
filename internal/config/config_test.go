@@ -144,6 +144,7 @@ func TestApplyFile_RejectsInvalidFiles(t *testing.T) {
 		{"null value", "name: ~\n", []string{`"name"`, "null"}},
 		{"missing value", "name:\n", []string{`"name"`, "null"}},
 		{"nested list", "header: [a, [b]]\n", []string{`"header"`, "scalar"}},
+		{"empty list", "header: []\n", []string{`"header"`, "empty list"}},
 		{"null list item", "header: [a, ~]\n", []string{`"header"`, "null"}},
 		{"alias value", "name: &x v\ncount: *x\n", []string{`"count"`, "scalar"}},
 		{"binary value", "name: !!binary aGk=\n", []string{`"name"`, "!!binary"}},
