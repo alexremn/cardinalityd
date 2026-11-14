@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/alexremn/cardinalityd/schema/report.v1.schema.json",
   "title": "cardinalityd report",
-  "description": "Output of `cardinalityd analyze --format json` and `cardinalityd top --format json`. This schema lists exactly what the tool emits. Fields may be added without changing schema_version; consumers must ignore fields they do not know. Removing, renaming or retyping a field changes schema_version.",
+  "description": "Output of `cardinalityd analyze --format json` and `cardinalityd top --format json`. This schema is exact for the release that ships it: it lists every field that release emits and allows no others. A later release may add fields without changing schema_version and ships an updated schema, so validate a document against the schema of the release that produced it, and when only reading, ignore fields you do not know. Removing, renaming or retyping a field changes schema_version.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "tool", "generated_at", "source", "pricing", "summary", "metrics", "findings", "warnings"],
@@ -47,7 +47,7 @@
       "required": ["total_series", "analyzed_series", "analyzed_metrics", "findings", "estimated_monthly_cost_usd"],
       "properties": {
         "total_series": {"$ref": "#/$defs/count", "description": "Every series the source knows about."},
-        "analyzed_series": {"$ref": "#/$defs/count", "description": "Series covered by the metrics array."},
+        "analyzed_series": {"$ref": "#/$defs/count", "description": "Sum of series over the metrics array, pinned at the largest representable count rather than wrapping around."},
         "analyzed_metrics": {"$ref": "#/$defs/count"},
         "findings": {"$ref": "#/$defs/count"},
         "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimate for the analyzed series."}
@@ -71,7 +71,7 @@
         "additionalProperties": false,
         "required": ["owner", "series", "share", "estimated_monthly_cost_usd"],
         "properties": {
-          "owner": {"type": "string", "description": "Empty for series no rule matched."},
+          "owner": {"type": "string", "description": "For series no rule matched: the default owner of the rules file, or empty when it sets none."},
           "series": {"$ref": "#/$defs/count"},
           "share": {"$ref": "#/$defs/ratio", "description": "Part of analyzed_series."},
           "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost"}
@@ -92,7 +92,7 @@
         "name": {"type": "string"},
         "series": {"$ref": "#/$defs/count"},
         "share": {"$ref": "#/$defs/ratio", "description": "Part of summary.total_series."},
-        "complete": {"type": "boolean", "description": "False when the backend truncated the metric's series; the label statistics then describe a subset."},
+        "complete": {"type": "boolean", "description": "False when the metric's series were cut at the per-metric limit or could not be fetched. The label statistics then describe the subset that was received, which may be empty, and series is the count the backend lists for the metric."},
         "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost"},
         "labels": {
           "type": "array",

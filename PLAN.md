@@ -273,10 +273,11 @@ or a review finding:
 - **Exactness.** One `exact` flag became `distinct_values_exact` and
   `distribution_exact`: VictoriaMetrics reports exact counts with a partial
   distribution.
-- **Failure visibility.** A metric that fails or is cut stays in the report
-  as `complete: false`; a listed metric with no active series, the
+- **Failure visibility.** A metric that is cut, or that fails while the
+  backend had listed its size, stays in the report as `complete: false`; a
+  failure without a known size, a listed metric with no active series, the
   10,000-metric cap, ignored flags and requested metrics that do not exist
-  are all reported.
+  are all reported as warnings.
 - **Bounds added.** `--memory-limit`, `--max-duration`, abbreviation of
   label values over 256 bytes, de-duplication of repeated series in an
   exposition, and a timeout that measures stalls rather than total body

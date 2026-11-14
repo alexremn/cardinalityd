@@ -77,8 +77,8 @@ Run `cardinalityd fix <metric>` with the same source flags for relabel configura
 One line per metric, ranked by series, with the estimated monthly cost and
 the label with the most distinct values. `--teams` adds who owns the series.
 A metric the backend could not return in full is marked with `*` and stays
-in the ranking: the metric too large to fetch is the one you most need to
-see.
+in the ranking with the series count the backend lists for it: the metric too
+large to fetch is the one you most need to see.
 
 ### `analyze` — the full picture per metric
 
@@ -141,7 +141,9 @@ cardinalityd analyze --source scrape --target http://app:8080/metrics --format j
 ```
 
 - Fields may be added within `schema_version` 1; ignore the ones you do not
-  know. Removing or renaming a field changes the version.
+  know. The schema is exact for the release it ships with, so validate a
+  document against that release's schema. Removing or renaming a field
+  changes the version.
 - Every finding carries its `suggested_fix`, including the relabel rules
   `fix` prints.
 - `complete`, `distinct_values_exact` and `distribution_exact` say which
@@ -171,8 +173,8 @@ Confidence grows with the number of values seen: two UUIDs are suspicious
 What is deliberately left alone, to keep the list worth reading:
 
 - a label with a single value: it adds no series, whatever it looks like;
-- a grouping dimension: fewer than 100 values that each span 100 or more
-  series, such as three cluster IDs across ten thousand series;
+- a grouping dimension: fewer than 100 values spanning 100 or more series
+  each on average, such as three cluster IDs across ten thousand series;
 - `_info` metrics with fewer than 100 values of the label: they exist to
   carry identity;
 - numbers that look like indexes or counts: `code`, `cpu`, `shard_id="0".."11"`.
@@ -233,8 +235,9 @@ VictoriaMetrics computes itself. The backend is detected, not configured.
 Path prefixes work: `--target https://vm.example/select/0/prometheus`.
 
 On Prometheus, `total_series` is the head block's count, which includes
-series that stopped receiving samples in the last hours; a metric's own count
-covers the lookback window only.
+series that stopped receiving samples in the last hours. A metric's own count
+covers the lookback window — except for a metric marked incomplete, whose
+count is the one the backend lists for it.
 
 Mimir, Thanos and Cortex speak the same API and are expected to work through
 the Prometheus path where they expose `/api/v1/status/tsdb`. They have not
@@ -256,8 +259,9 @@ been tested yet.
   Responses and files are size-capped; exceeding a cap is an error, never a
   silent truncation.
 - **Output:** label values come from whoever can expose a metric. Tables,
-  JSON, errors and generated YAML never pass terminal control sequences or
-  invisible characters through.
+  JSON, errors and generated YAML never pass terminal control sequences,
+  bidi overrides or other non-printable characters through. Printable
+  characters that merely render blank are not filtered.
 
 ## Authentication and TLS
 
@@ -269,7 +273,11 @@ cardinalityd top --source prom-api --target https://prometheus.example \
 
 Basic authentication: `--basic-auth-user` with
 `CARDINALITYD_BASIC_AUTH_PASSWORD` or `--basic-auth-password-file`.
-Secrets are never accepted as flag values, never printed, and never
+The credential options take a file or an environment variable, never a
+value on the command line, where other processes could read it. (User
+information in `--target` and an `Authorization` passed with `--header` work
+too, with that drawback.) Credentials are never printed — a target is shown
+without its user information even when it fails to parse — and never
 forwarded: redirects to another host or scheme are refused. Sending
 credentials over plain `http://` to a non-local host works and is reported
 as a warning. `HTTP_PROXY`/`HTTPS_PROXY` are honoured, so with a proxy and an
@@ -277,20 +285,21 @@ as a warning. `HTTP_PROXY`/`HTTPS_PROXY` are honoured, so with a proxy and an
 
 ## Flags
 
-Every command takes the same flags; `cardinalityd analyze --help` lists them
-all. The ones you will reach for:
+`analyze` and `top` take the same flags, and `fix` all of them except
+`--format`, `--limit` and `--metric`; `cardinalityd analyze --help` lists
+them. The ones you will reach for:
 
 | Flag | Default | |
 |---|---|---|
 | `--source` | — | `scrape` or `prom-api` |
 | `--target`, `-t` | — | URL, file or `-` (scrape); API base URL (prom-api) |
 | `--format` | `table` | `table` or `json` |
-| `--limit` | `20` | prom-api: analyse the N largest metrics, `0` for all listed (at most 10,000). scrape: everything is analysed; show the N largest |
+| `--limit` | `20` | prom-api: analyse the N largest metrics, `0` for all listed (at most 10,000). scrape: everything is analysed; `top` shows the N largest, `analyze` shows all unless set |
 | `--metric` | | analyse only this metric (repeatable) |
 | `--top-k` | `10` | top values per label |
 | `--pricing` | `selfhosted` | `datadog`, `grafana-cloud`, `selfhosted` |
 | `--concurrency` | `4` | maximum concurrent API requests |
-| `--max-series-per-metric` | `1000000` | series fetched per metric before it is marked incomplete |
+| `--max-series-per-metric` | `1000000` | Prometheus: series fetched per metric before it is marked incomplete |
 | `--lookback` | `5m` | Prometheus: analyse series active within this window |
 | `--timeout` | `2m` | wait for response headers, or for more of a body |
 | `--max-duration` | `1h` | stop the whole run after this long |

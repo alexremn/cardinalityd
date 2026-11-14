@@ -9,8 +9,12 @@ All paths are relative to the configured base URL (for example
 path prefix is preserved. Every request:
 
 - is a `GET`, except the series call, which is a form-encoded `POST`;
-- carries `User-Agent: cardinalityd/<version>` and
-  `Accept: application/json`;
+- carries `User-Agent: cardinalityd/<version>`, `Accept: application/json`
+  and the `Accept-Encoding: gzip` Go's HTTP client adds; the series call also
+  carries `Content-Type: application/x-www-form-urlencoded`. When configured,
+  `Authorization` and every `--header` are added to all of them. An extra
+  header replaces one of the tool's with the same name, but never the
+  `Authorization` of a configured credential;
 - is abandoned when the run is cancelled or reaches `--max-duration` (1 hour
   by default), when the response headers take longer than `--timeout`
   (2 minutes by default), or when the response body stalls for that long. A
@@ -44,9 +48,10 @@ Cost: negligible; the server returns a constant.
 
 `GET /api/v1/status/tsdb?limit=N&topN=N`
 
-Sent once. `N` is the `--limit` value when it is between 1 and 10 000, 10 000
-when the limit is 0 or larger, and 10 when metrics are named explicitly (the
-call is then only needed to identify the backend). Prometheus reads `limit`
+Sent once. `N` is the `--limit` value (1 to 10 000; the command line refuses
+more), 10 000 when the limit is 0, and 10 when metrics are named explicitly.
+In that case the call identifies the backend, and a named metric's size is
+known only if it is among those ten. Prometheus reads `limit`
 (it rejects values above 10 000); VictoriaMetrics reads `topN`. Each ignores
 the other.
 
@@ -100,7 +105,8 @@ Bounds:
   more than `max` series, so a server that ignores `limit` cannot make it read
   further;
 - a response is abandoned once it exceeds `(max + 1) × 8192 + 1 MiB` bytes, or
-  once a single series object exceeds 1 MiB (both counted after gzip
+  once more than 1 MiB arrives without completing a series — one oversized
+  series object, warning or other element (both counted after gzip
   decompression).
 
 Cost: an index lookup for one metric name over the time window. No samples
@@ -119,8 +125,8 @@ response.
 
 VictoriaMetrics rejects `/api/v1/series` with HTTP 422 when a selector matches
 more than `-search.maxSeries` (default 30 000) series, so large metrics are
-analysed with its server-side TSDB status aggregation instead. Per metric, in
-order:
+analysed with its server-side TSDB status aggregation instead. Per metric
+(steps 3 and 4 are done label by label):
 
 1. `GET /api/v1/status/tsdb?match[]={__name__="<metric>"}&topN=T` — once.
    Gives the metric's series count, series per label, distinct values per
@@ -192,22 +198,27 @@ default `--limit 20` run against Prometheus is 22 requests.
   samples are read.
 - No `match[]` without a metric-name equality matcher, and no regular
   expression over `__name__`.
-- No request without a server-side limit or top-N, and no series or label
-  values request without a time window.
+- No series, label values or TSDB status request without a server-side limit
+  or top-N, and no series or label values request without a time window.
+  (Build info takes no parameters and returns a constant.)
 - No writes: no remote write, no `/api/v1/import`, no delete.
 - No admin API (`/api/v1/admin/...`, snapshots, reload, quit).
 - No `/api/v1/targets`, `/api/v1/metadata`, `/federate` or other endpoints.
 - No followed redirects: a 3xx answer to any call is reported as an error.
 
-Errors and warnings quote at most 300 bytes of any server-provided text, with
-control characters replaced. A password in the base URL is never printed.
+Server-provided text is bounded and has its control characters replaced
+before it reaches an error or a warning: 300 bytes for an error message or a
+metric name the backend sent, 1 024 bytes for a whole warning. User
+information in the base URL is never printed, whether or not the URL parses.
 
 ## `--source scrape`
 
-For a URL target the tool sends exactly one `GET` to the URL as given, with
-the `Accept` header Prometheus 3 uses for text formats, and reads at most
-256 MiB of (decompressed) response. A redirect is followed only to the same
-scheme and host. File and stdin targets involve no network at all.
+For a URL target the tool sends one `GET` to the URL given — with user
+information, if any, moved into an `Authorization` header — using the
+`Accept` header Prometheus 3 sends for text formats, and reads at most
+256 MiB of (decompressed) response. Up to five redirects are followed, and
+only to the same scheme and host, so a scrape is at most six requests. File
+and stdin targets involve no network at all.
 
 The tool does not build this URL: pointing it at an expensive endpoint, such
 as `/federate` with a broad `match[]`, is the caller's choice.

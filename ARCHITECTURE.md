@@ -72,12 +72,15 @@ Together they cost about 2 MiB per sketched label.
 Entropy is Shannon entropy in bits of how a label's values split the series
 that carry it. `entropy_score` divides it by `log2(series)`: 1 means every
 series has its own value (an identifier), 0 means one value everywhere. In
-sketch mode the label is marked `exact: false` and entropy is estimated in
-two parts: values whose guaranteed Space-Saving count is above the detection
+sketch mode the label is marked `distinct_values_exact: false` and
+`distribution_exact: false`, and entropy is estimated in two parts: values whose guaranteed Space-Saving count is above the detection
 level are counted as measured, and everything else is extrapolated from the
 counted sample. Against exact entropy on uniform, Zipf (s = 1.01–1.3) and
 two-tier distributions of up to five million series, the estimate was within
-0.72 %; a regression test pins those bounds.
+0.72 %. A regression test holds each measured case to its own result plus a
+margin: five cases of up to one million series on every `make check`, all
+38, including the five-million ones, on demand
+(`CARDINALITYD_ENTROPY_FULL=1`).
 
 Memory is kept low by finishing a metric as soon as its source says the
 stream is over, so the API source holds accumulators for at most
@@ -115,10 +118,11 @@ Everything read from a network endpoint or a file is untrusted.
   silent truncation that would produce wrong counts. What the analysis
   retains is capped too (`--memory-limit`), and the whole run by
   `--max-duration`.
-- A partial result is never presented as complete: a metric that failed or
-  was cut stays in the report marked `complete: false`, estimates carry
-  their own flags, and everything else that makes a report less than it
-  looks is listed under `warnings`.
+- A partial result is never presented as complete: a metric that was cut,
+  or that failed while the backend had listed its size, stays in the report
+  marked `complete: false`; a failure without a known size is a warning;
+  estimates carry their own flags; and everything else that makes a report
+  less than it looks is listed under `warnings`.
 - Label values and server messages are sanitised before they reach a
   terminal (escape sequences, bidi overrides). JSON output escapes every
   non-printable character, including the ones the encoder leaves raw.
@@ -126,10 +130,12 @@ Everything read from a network endpoint or a file is untrusted.
   label names are regex- and `$`-escaped, and invisible characters are
   written as escapes. Tests execute the generated rules with Prometheus' own
   relabel code.
-- Credentials come from files or the environment, never from flags. The HTTP
+- The credential options read from files or the environment, not from flag
+  values. (User information in `--target` and an `Authorization` given with
+  `--header` do work, and are then visible on the command line.) The HTTP
   client refuses redirects to another host or scheme, so credentials cannot
-  be forwarded. Targets are stored and printed without user info or query
-  string, including targets that fail to parse.
+  be forwarded. Targets are stored and printed without user information or
+  query string, including targets that fail to parse.
 
 ## Dependencies
 
@@ -137,8 +143,8 @@ No CGO, no database. Every direct dependency and why it is here:
 
 | Dependency | Used for | Why not something smaller |
 |---|---|---|
-| `github.com/prometheus/prometheus` (`model/textparse`, `model/labels`) | parsing exposition formats | It is the parser Prometheus scrapes with, so the tool counts what Prometheus would ingest: text format, OpenMetrics 1.0 with exemplars, `_created`, info and stateset types, UTF-8 names. `prometheus/common/expfmt` was tried first and rejects valid OpenMetrics (info/stateset types, exemplars). Only two packages are linked; the binary grows by about 5 MB. Tests also use `model/relabel` to prove the generated rules. |
-| `github.com/prometheus/common` | `model.ValidationScheme` in tests of generated relabel rules | Already required by the parser. |
+| `github.com/prometheus/prometheus` (`model/textparse`, `model/labels`) | parsing exposition formats | It is the parser Prometheus scrapes with, so the tool counts what Prometheus would ingest: text format, OpenMetrics 1.0 with exemplars, `_created`, info and stateset types, UTF-8 names. `prometheus/common/expfmt` was tried first and rejects valid OpenMetrics (info/stateset types, exemplars). Two packages are imported; with what they pull in, eight packages of the module are linked and the binary grows by about 5 MB. Tests also use `model/relabel` to prove the generated rules. |
+| `github.com/prometheus/common` (`model`) | the validation Prometheus applies to a scraped series (names, UTF-8), and validating generated relabel rules in tests | Already required by the parser; using the same rules is the point. |
 | `github.com/axiomhq/hyperloglog` | distinct-count sketch | Maintained, pure Go, sparse and dense representations, mergeable. It uses LogLog-Beta bias correction instead of the empirical tables of the HyperLogLog++ paper; the error class is the same. Writing a sketch by hand would mean owning its accuracy tests. |
 | `github.com/cespare/xxhash/v2` | hashing values for the sketch and the sample | Fast, allocation-free, stable across platforms and releases — required for reproducible samples. `hash/maphash` is seeded per process. Already in the graph through Prometheus. |
 | `github.com/spf13/cobra` (+ `pflag`) | commands, flags, help | Three subcommands with ~25 shared flags, usage errors and help text; the standard library's `flag` has no subcommands. |
