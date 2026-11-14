@@ -74,6 +74,14 @@ func (s *Source) fetchSeries(ctx context.Context, w window, metric string, emit 
 func decodeSeries(r *boundedReader, metric string, maxSeries int, emit func(source.Series) error) (seriesResult, error) {
 	d := seriesDecoder{dec: json.NewDecoder(r), r: r, metric: metric, max: maxSeries, emit: emit}
 	err := d.run()
+	// Neither cut may pass unnoticed: a server ignoring the matcher must not
+	// just make the metric look smaller.
+	if d.dropped > 0 {
+		d.res.warnings = append(d.res.warnings, fmt.Sprintf("… and %d more", d.dropped))
+	}
+	if d.foreign > 0 {
+		d.res.warnings = append(d.res.warnings, fmt.Sprintf("%d series of other metrics in the response were ignored", d.foreign))
+	}
 	return d.res, err
 }
 
@@ -83,6 +91,8 @@ type seriesDecoder struct {
 	metric    string
 	max       int
 	delivered int
+	foreign   int // series of other metrics skipped
+	dropped   int // server warnings beyond maxKeptWarnings
 	stopped   bool
 	emit      func(source.Series) error
 	env       apiEnvelope
@@ -153,6 +163,8 @@ func (d *seriesDecoder) warnings() error {
 			d.res.truncated = true
 		case len(d.res.warnings) < maxKeptWarnings:
 			d.res.warnings = append(d.res.warnings, sanitize(w))
+		default:
+			d.dropped++
 		}
 	}
 	return expectDelim(d.dec, ']')
@@ -169,6 +181,7 @@ func (d *seriesDecoder) data() error {
 		}
 		d.r.reset()
 		if !ok {
+			d.foreign++
 			continue
 		}
 		if d.delivered == d.max {

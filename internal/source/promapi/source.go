@@ -52,7 +52,7 @@ type Options struct {
 	// Concurrency is the maximum number of in-flight requests.
 	Concurrency int
 	// Limit selects the N metrics with the most series. 0 means every metric
-	// the backend lists. Ignored when Metrics is set.
+	// the backend lists, at most 10,000. Ignored when Metrics is set.
 	Limit int
 	// Metrics names the metrics to analyse explicitly.
 	Metrics []string
@@ -231,6 +231,12 @@ func (s *Source) discover(ctx context.Context) (source.Stats, []target, error) {
 		// VictoriaMetrics reports a fake Prometheus version.
 		stats.BackendVersion = version
 	}
+	if len(s.opts.Metrics) == 0 && (s.opts.Limit == 0 || s.opts.Limit > maxTSDBLimit) &&
+		len(st.SeriesCountByMetricName) >= maxTSDBLimit {
+		stats.Warnings = append(stats.Warnings, fmt.Sprintf(
+			"the backend lists at least %d metric names; only the %d with the most series were analysed",
+			maxTSDBLimit, maxTSDBLimit))
+	}
 	return stats, selectTargets(&s.opts, st.SeriesCountByMetricName), nil
 }
 
@@ -265,20 +271,49 @@ func (s *Source) seriesStrategy(w window) strategy {
 			return nil
 		})
 		ev := event{series: batch, warnings: res.warnings, err: err}
-		// A failed metric with series already delivered still ends, as truncated.
-		if err == nil || sent+len(batch) > 0 {
-			ev.end = &source.MetricEnd{Metric: t.name, Truncated: res.truncated || err != nil, Reported: t.reported}
+		delivered := sent + len(batch)
+		switch {
+		case err != nil:
+			// A failed metric stays visible, as truncated, when something of
+			// it is known: series delivered or a listed count.
+			if delivered > 0 || t.reported > 0 {
+				ev.end = &source.MetricEnd{Metric: t.name, Truncated: true, Reported: t.reported}
+			}
+		case delivered == 0 && !res.truncated && t.reported > 0:
+			// Not recorded: a complete metric of zero series would be wrong.
+			ev.warnings = append(ev.warnings, fmt.Sprintf("the backend lists %d series, but none were active in the last %s",
+				t.reported, formatLookback(s.opts.Lookback)))
+		default:
+			ev.end = &source.MetricEnd{Metric: t.name, Truncated: res.truncated, Reported: t.reported}
 		}
 		return ev
 	}
 }
 
-// summaryStrategy delivers one server-side summary per metric.
+// summaryStrategy delivers one server-side summary per metric. A failed
+// metric with a listed count ends as truncated, so it keeps its place in the
+// ranking instead of vanishing.
 func (s *Source) summaryStrategy(w window) strategy {
 	return func(ctx context.Context, t target, _ func(event) bool) event {
-		sum, warnings, err := s.summarise(ctx, w, t.name)
-		return event{summary: sum, warnings: warnings, err: err}
+		sum, warnings, err := s.summarise(ctx, w, t)
+		ev := event{summary: sum, warnings: warnings, err: err}
+		if err != nil && t.reported > 0 {
+			ev.end = &source.MetricEnd{Metric: t.name, Truncated: true, Reported: t.reported}
+		}
+		return ev
 	}
+}
+
+// formatLookback prints a duration without trailing zero units: 5m, not 5m0s.
+func formatLookback(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 func unixSeconds(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) }

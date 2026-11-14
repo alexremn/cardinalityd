@@ -52,14 +52,14 @@ func TestDecodeSeries(t *testing.T) {
 			want: []source.Series{m("c", "3")}},
 		{name: "repeated __name__ keeps the first",
 			body: `{"status":"success","data":[{"__name__":"m","__name__":"other","a":"1"},{"__name__":"other","__name__":"m"}]}`,
-			want: []source.Series{m("a", "1")}},
+			want: []source.Series{m("a", "1")}, warnings: []string{"1 series of other metrics in the response were ignored"}},
 		{name: "null label value is absent",
 			body: `{"status":"success","data":[{"a":null,"b":"1"}]}`,
 			want: []source.Series{m("b", "1")}},
 		{name: "nested label value", body: `{"status":"success","data":[{"a":{"b":"c"}}]}`, wantErr: "series 0"},
 		{name: "other metric skipped",
 			body: `{"status":"success","data":[{"__name__":"other","a":"1"},{"__name__":"m","a":"2"}]}`,
-			want: []source.Series{m("a", "2")}},
+			want: []source.Series{m("a", "2")}, warnings: []string{"1 series of other metrics in the response were ignored"}},
 		{name: "truncated by warning",
 			body: `{"status":"success","data":[{"__name__":"m"}],"warnings":["results truncated due to limit"]}`,
 			want: []source.Series{m()}, truncated: true},
@@ -140,8 +140,8 @@ func TestDecodeSeries_KeepsAtMostTenWarnings(t *testing.T) {
 
 	_, res, err := decodeBody(body, 10)
 
-	if err != nil || len(res.warnings) != maxKeptWarnings {
-		t.Fatalf("warnings = %d, err %v; want %d", len(res.warnings), err, maxKeptWarnings)
+	if err != nil || len(res.warnings) != maxKeptWarnings+1 || res.warnings[maxKeptWarnings] != "… and 2 more" {
+		t.Fatalf("warnings = %q, err %v; want %d plus a final count", res.warnings, err, maxKeptWarnings)
 	}
 }
 

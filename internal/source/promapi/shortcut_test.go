@@ -84,7 +84,7 @@ func TestStream_SummaryShortcutUsesLabelValuePairs(t *testing.T) {
 			t.Errorf("%s Top = %+v; want what focusLabel returns: %+v", l.Name, l.Top, want)
 		}
 	}
-	if n := len(f.requests()); n > 2+1*(1+4*minSummaryTopN) {
+	if n := len(f.requests()); n > 2+1*(1+2*minSummaryTopN) {
 		t.Errorf("%d requests exceed the documented worst case", n)
 	}
 }

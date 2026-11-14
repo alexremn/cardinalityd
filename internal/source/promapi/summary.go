@@ -22,19 +22,21 @@ const minSummaryTopN = 100
 // Each focusLabel call costs the server another scan of the metric's
 // series, so a label whose whole distribution is already in the first
 // response's name=value pairs gets no further call.
-func (s *Source) summarise(ctx context.Context, w window, metric string) (*source.MetricSummary, []string, error) {
-	sel := metricSelector(metric)
+func (s *Source) summarise(ctx context.Context, w window, t target) (*source.MetricSummary, []string, error) {
+	sel := metricSelector(t.name)
 	topN := max(s.opts.TopK, minSummaryTopN)
 	st, err := s.metricStatus(ctx, sel, topN, "")
 	if err != nil {
 		return nil, nil, err
 	}
 	if st.TotalSeries == nil || *st.TotalSeries == 0 {
-		return nil, nil, nil
+		if t.reported == 0 {
+			return nil, nil, nil
+		}
+		return nil, []string{fmt.Sprintf("the backend lists %d series, but its TSDB status for this metric reports none", t.reported)}, nil
 	}
-	labels := mergeLabels(&st, topN)
+	labels, warnings := mergeLabels(&st, topN)
 	pairs := pairValues(st.SeriesCountByLabelValuePair, labels, topN)
-	var warnings []string
 	for i := range labels {
 		l := &labels[i]
 		if top, complete := completeTop(pairs[l.Name], l); complete {
@@ -56,7 +58,7 @@ func (s *Source) summarise(ctx context.Context, w window, metric string) (*sourc
 		}
 		l.Sample = sample
 	}
-	return &source.MetricSummary{Metric: metric, Series: *st.TotalSeries, Labels: labels}, warnings, nil
+	return &source.MetricSummary{Metric: t.name, Series: *st.TotalSeries, Labels: labels}, warnings, nil
 }
 
 // metricStatus sends a TSDB status call scoped to one metric and, when
@@ -74,29 +76,59 @@ func (s *Source) metricStatus(ctx context.Context, sel string, topN int, focusLa
 }
 
 // mergeLabels joins the per-label series and distinct-value counts, sorted by
-// name. A label missing from one list gets 0 for that count.
-func mergeLabels(st *tsdbStatus, topN int) []source.LabelSummary {
-	byName := map[string]*source.LabelSummary{}
-	merge := func(list []nameCount, set func(*source.LabelSummary, uint64)) {
-		for _, c := range list[:min(len(list), topN)] {
-			if c.Name == "" || c.Name == "__name__" {
-				continue
-			}
-			l, found := byName[c.Name]
-			if !found {
-				l = &source.LabelSummary{Name: c.Name}
-				byName[c.Name] = l
-			}
-			set(l, c.Value)
+// name. A label in only one of the two lists has one count unknown, so it is
+// left out rather than reported with a zero; the warnings say so.
+func mergeLabels(st *tsdbStatus, topN int) (labels []source.LabelSummary, warnings []string) {
+	series := labelCounts(st.SeriesCountByLabelName, topN)
+	distinct := labelCounts(st.LabelValueCountByLabelName, topN)
+	cut := len(st.SeriesCountByLabelName) >= topN || len(st.LabelValueCountByLabelName) >= topN
+	if cut {
+		warnings = append(warnings, fmt.Sprintf("at least %d labels; only those the backend listed were analysed", topN))
+	}
+	labels = make([]source.LabelSummary, 0, len(series))
+	for name, n := range series {
+		if d, inBoth := distinct[name]; inBoth {
+			labels = append(labels, source.LabelSummary{Name: name, Series: n, Distinct: d})
 		}
 	}
-	merge(st.SeriesCountByLabelName, func(l *source.LabelSummary, v uint64) { l.Series = v })
-	merge(st.LabelValueCountByLabelName, func(l *source.LabelSummary, v uint64) { l.Distinct = v })
-	out := make([]source.LabelSummary, 0, len(byName))
-	for _, l := range byName {
-		out = append(out, *l)
+	slices.SortFunc(labels, func(a, b source.LabelSummary) int { return strings.Compare(a.Name, b.Name) })
+	if cut {
+		return labels, warnings
 	}
-	slices.SortFunc(out, func(a, b source.LabelSummary) int { return strings.Compare(a.Name, b.Name) })
+	for _, name := range oneSided(series, distinct) {
+		warnings = append(warnings, fmt.Sprintf(
+			"label %q is missing from one of the backend's label lists; it was not analysed", name))
+	}
+	return labels, warnings
+}
+
+// labelCounts maps the first topN label names of a list to their counts,
+// keeping the first of repeated names and skipping "" and __name__.
+func labelCounts(list []nameCount, topN int) map[string]uint64 {
+	out := make(map[string]uint64, min(len(list), topN))
+	for _, c := range list[:min(len(list), topN)] {
+		if _, seen := out[c.Name]; seen || c.Name == "" || c.Name == "__name__" {
+			continue
+		}
+		out[c.Name] = c.Value
+	}
+	return out
+}
+
+// oneSided lists, sorted, the names present in exactly one of a and b.
+func oneSided(a, b map[string]uint64) []string {
+	var out []string
+	for name := range a {
+		if _, found := b[name]; !found {
+			out = append(out, name)
+		}
+	}
+	for name := range b {
+		if _, found := a[name]; !found {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

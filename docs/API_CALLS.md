@@ -51,7 +51,9 @@ the other.
 The response identifies the backend (`headStats` → Prometheus, `totalSeries`
 without `headStats` → VictoriaMetrics), gives the total series count and the
 per-metric series ranking used to pick the metrics. At most `N` metrics are
-ever taken from it, even if a server returns more.
+ever taken from it, even if a server returns more. With `--limit 0` on a
+backend that lists 10 000 or more metric names, only the 10 000 with the most
+series are analysed, and a warning says so.
 
 Cost: Prometheus computes it from the in-memory head block index;
 VictoriaMetrics from its per-day inverted index. Neither touches samples.
@@ -65,6 +67,12 @@ Each metric is handled by one of `C` workers, one metric per worker at a time,
 and each worker sends its requests one after another. At most `C` requests are
 therefore in flight from the client at any moment, on top of none from steps 1
 and 2, which complete before step 3 starts.
+
+A metric whose calls fail is reported with a warning. If the TSDB status in
+step 2 listed a series count for it, it also stays in the results with that
+count, marked incomplete, so a metric too large to fetch does not drop out of
+the ranking. A listed metric that turns out to have no series is left out of
+the results with a warning that explains why.
 
 ### 3a. Series strategy (Prometheus, or an unidentified backend)
 
@@ -134,9 +142,12 @@ order:
 The label name is escaped as a single path segment (including `.` and `..`),
 so it cannot address a different endpoint. Each list in a TSDB status
 response is cut to `T` entries, and each label values response to `S`, even if
-the server returns more. This also caps the number of labels per metric at
-`2T` (the union of two lists of at most `T` entries); a metric with more
-labels than that is analysed on the first `2T` the server lists.
+the server returns more. A label is analysed only when it appears in both
+the series-per-label and the distinct-values-per-label list; one missing from
+either has an unknown count and is left out with a warning. This caps the
+number of labels per metric at `T`. When either list comes back with `T`
+entries, a warning says that only the labels the backend listed were
+analysed.
 
 Cost: every TSDB status call (steps 1 and 3) makes VictoriaMetrics scan the
 metric's series in its index for the current day; the label values call
@@ -160,16 +171,16 @@ Series strategy:
 requests = 2 + M
 ```
 
-Summary strategy, with `L` the number of labels of a metric (at most `2T`) and
+Summary strategy, with `L` the number of labels of a metric (at most `T`) and
 `F` the number of those not covered by the pairs (`F ≤ L`):
 
 ```
 requests = 2 + Σ over metrics (1 + F + labels needing a value sample)
          ≤ 2 + Σ over metrics (1 + 2F)
-         ≤ 2 + M × (1 + 4T)
+         ≤ 2 + M × (1 + 2T)
 ```
 
-With the defaults (`T` = 100) that is at most 401 requests per metric. A
+With the defaults (`T` = 100) that is at most 201 requests per metric. A
 typical metric with 10 labels, 2 of them high-cardinality, costs 5. The
 default `--limit 20` run against Prometheus is 22 requests.
 

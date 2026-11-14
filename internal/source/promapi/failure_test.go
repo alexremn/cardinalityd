@@ -231,9 +231,9 @@ func TestStream_SummaryMetricFailing(t *testing.T) {
 		"buildinfo":      ok(vmBuildInfo),
 		"tsdb":           ok(tsdb),
 		"tsdb a":         {http.StatusServiceUnavailable, `{"status":"error","errorType":"unavailable","error":"busy"}`},
-		"tsdb b":         ok(vmMetricTSDB("3", `[]`, `[{"name":"k","value":1}]`)),
+		"tsdb b":         ok(vmMetricTSDB("3", `[{"name":"k","value":3}]`, `[{"name":"k","value":1}]`)),
 		"tsdb b focus=k": {http.StatusBadRequest, `{"status":"error","errorType":"bad_data","error":"no"}`},
-		"tsdb c":         ok(vmMetricTSDB("3", `[]`, `[{"name":"k","value":1}]`)),
+		"tsdb c":         ok(vmMetricTSDB("3", `[{"name":"k","value":3}]`, `[{"name":"k","value":1}]`)),
 		"tsdb c focus=k": ok(vmFocus(`[{"name":"v","value":3}]`)),
 	}))
 	sink := newSink()
@@ -247,6 +247,12 @@ func TestStream_SummaryMetricFailing(t *testing.T) {
 	}
 	if len(sink.summaries) != 1 || sink.summaries[0].Metric != "c" {
 		t.Errorf("summaries = %+v; want only c", sink.summaries)
+	}
+	ends := slices.Clone(sink.ends)
+	slices.SortFunc(ends, func(x, y source.MetricEnd) int { return strings.Compare(x.Metric, y.Metric) })
+	wantEnds := []source.MetricEnd{{Metric: "a", Truncated: true, Reported: 3}, {Metric: "b", Truncated: true, Reported: 3}}
+	if !slices.Equal(ends, wantEnds) {
+		t.Errorf("ends = %+v; want the failed metrics kept with their listed counts %+v", ends, wantEnds)
 	}
 	want := []string{
 		`metric "a": TSDB status: GET /api/v1/status/tsdb: HTTP 503: unavailable: busy`,

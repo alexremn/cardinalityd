@@ -16,14 +16,16 @@ import (
 
 // manyMetricsTSDB lists n metrics m0..m(n-1).
 func manyMetricsTSDB(n int) string {
-	body := `{"status":"success","data":{"headStats":{"numSeries":1},"seriesCountByMetricName":[`
+	var b strings.Builder
+	b.WriteString(`{"status":"success","data":{"headStats":{"numSeries":1},"seriesCountByMetricName":[`)
 	for i := range n {
 		if i > 0 {
-			body += ","
+			b.WriteByte(',')
 		}
-		body += `{"name":"m` + strconv.Itoa(i) + `","value":` + strconv.Itoa(n-i) + `}`
+		b.WriteString(`{"name":"m` + strconv.Itoa(i) + `","value":` + strconv.Itoa(n-i) + `}`)
 	}
-	return body + `]}}`
+	b.WriteString(`]}}`)
+	return b.String()
 }
 
 // seriesHandler answers TSDB status with n metrics and series calls with

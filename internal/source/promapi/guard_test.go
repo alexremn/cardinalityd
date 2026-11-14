@@ -146,7 +146,7 @@ func TestStream_SummaryMaxInFlightIsConcurrency(t *testing.T) {
 		"values k":  ok(`{"status":"success","data":["x"]}`),
 	}
 	for _, m := range []string{"a", "b", "c", "d", "e", "f"} {
-		replies["tsdb "+m] = ok(vmMetricTSDB("1", `[]`, `[{"name":"k","value":2}]`))
+		replies["tsdb "+m] = ok(vmMetricTSDB("1", `[{"name":"k","value":1}]`, `[{"name":"k","value":2}]`))
 		replies["tsdb "+m+" focus=k"] = ok(vmFocus(`[{"name":"y","value":1}]`))
 	}
 	var inFlight, peak atomic.Int64

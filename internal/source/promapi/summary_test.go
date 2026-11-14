@@ -42,7 +42,10 @@ func TestStream_VictoriaMetricsSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stats.Backend != BackendVictoriaMetrics || stats.BackendVersion != "" || stats.TotalSeries != 40003 || len(stats.Warnings) != 0 {
+	// The capture lists user_id with a distinct count but no series count.
+	wantWarnings := []string{`metric "probe_big_total": label "user_id" is missing from one of the backend's label lists; it was not analysed`}
+	if stats.Backend != BackendVictoriaMetrics || stats.BackendVersion != "" || stats.TotalSeries != 40003 ||
+		!slices.Equal(stats.Warnings, wantWarnings) {
 		t.Errorf("stats = %+v", stats)
 	}
 	want := source.MetricSummary{Metric: "probe_big_total", Series: 40000, Labels: []source.LabelSummary{
@@ -52,9 +55,6 @@ func TestStream_VictoriaMetricsSummary(t *testing.T) {
 		{Name: "path", Series: 40000, Distinct: 40000,
 			Top:    []source.ValueCount{{Value: "/b", Series: 7}, {Value: "/a", Series: 2}},
 			Sample: []string{"/c"}},
-		{Name: "user_id", Series: 0, Distinct: 40000,
-			Top:    []source.ValueCount{{Value: "u001887", Series: 1}},
-			Sample: []string{"u009379", "u012312"}},
 	}}
 	if len(sink.summaries) != 1 || !reflect.DeepEqual(sink.summaries[0], want) {
 		t.Errorf("summary = %+v\nwant      %+v", sink.summaries, want)
@@ -66,7 +66,6 @@ func TestStream_VictoriaMetricsSummary(t *testing.T) {
 		"buildinfo", "tsdb", "tsdb probe_big_total",
 		"tsdb probe_big_total focus=code", "values code",
 		"tsdb probe_big_total focus=path", "values path",
-		"tsdb probe_big_total focus=user_id", "values user_id",
 	}
 	if got := f.keys(); !slices.Equal(got, wantKeys) {
 		t.Errorf("calls = %q\nwant    %q", got, wantKeys)
@@ -144,19 +143,20 @@ func TestStream_SummaryEdgeCases(t *testing.T) {
 			wantSummary: true,
 		},
 		{
-			name:     "zero-series metric skipped",
-			replies:  map[string]reply{"tsdb m": ok(vmMetricTSDB("0", `[]`, `[]`))},
-			wantKeys: []string{"tsdb m"},
+			name:         "zero-series metric skipped and explained",
+			replies:      map[string]reply{"tsdb m": ok(vmMetricTSDB("0", `[]`, `[]`))},
+			wantKeys:     []string{"tsdb m"},
+			wantWarnings: []string{`metric "m": the backend lists 4 series, but its TSDB status for this metric reports none`},
 		},
 		{
 			name: "label values failure becomes a warning",
 			replies: map[string]reply{
-				"tsdb m":         ok(vmMetricTSDB("4", `[]`, `[{"name":"k","value":9}]`)),
+				"tsdb m":         ok(vmMetricTSDB("4", `[{"name":"k","value":4}]`, `[{"name":"k","value":9}]`)),
 				"tsdb m focus=k": ok(vmFocus(`[{"name":"x","value":4}]`)),
 				"values k":       {http.StatusServiceUnavailable, `{"status":"error","errorType":"unavailable","error":"busy"}`},
 			},
 			wantKeys:     []string{"tsdb m", "tsdb m focus=k", "values k"},
-			wantLabels:   []source.LabelSummary{{Name: "k", Distinct: 9, Top: []source.ValueCount{{Value: "x", Series: 4}}}},
+			wantLabels:   []source.LabelSummary{{Name: "k", Series: 4, Distinct: 9, Top: []source.ValueCount{{Value: "x", Series: 4}}}},
 			wantSummary:  true,
 			wantWarnings: []string{`metric "m": label "k": value sample: GET /api/v1/label/k/values: HTTP 503: unavailable: busy`},
 		},
@@ -193,7 +193,8 @@ func TestStream_SummaryEdgeCases(t *testing.T) {
 func TestStream_SummaryEscapesLabelPaths(t *testing.T) {
 	// Arrange: path cleaning would turn ".." into a request for /api/v1/values.
 	f := newFake(t, "", replay(vmSingle(map[string]reply{
-		"tsdb m":           ok(vmMetricTSDB("4", `[]`, `[{"name":"a/b","value":2},{"name":"..","value":2},{"name":"","value":2}]`)),
+		"tsdb m": ok(vmMetricTSDB("4", `[{"name":"a/b","value":2},{"name":"..","value":2},{"name":"","value":2}]`,
+			`[{"name":"a/b","value":2},{"name":"..","value":2},{"name":"","value":2}]`)),
 		"tsdb m focus=a/b": ok(vmFocus(`[]`)),
 		"tsdb m focus=..":  ok(vmFocus(`[]`)),
 		"values a/b":       ok(`{"status":"success","data":["v"]}`),
@@ -217,8 +218,8 @@ func TestStream_SummaryEscapesLabelPaths(t *testing.T) {
 		t.Errorf("label paths = %q; calls %q", paths, f.keys())
 	}
 	want := []source.LabelSummary{
-		{Name: "..", Distinct: 2, Top: []source.ValueCount{}, Sample: []string{"w"}},
-		{Name: "a/b", Distinct: 2, Top: []source.ValueCount{}, Sample: []string{"v"}},
+		{Name: "..", Series: 2, Distinct: 2, Top: []source.ValueCount{}, Sample: []string{"w"}},
+		{Name: "a/b", Series: 2, Distinct: 2, Top: []source.ValueCount{}, Sample: []string{"v"}},
 	}
 	if len(sink.summaries) != 1 || !reflect.DeepEqual(sink.summaries[0].Labels, want) {
 		t.Errorf("summaries = %+v; want labels %+v", sink.summaries, want)
@@ -249,11 +250,15 @@ func TestStream_SummaryCapsHostileLists(t *testing.T) {
 	sink := newSink()
 
 	// Act
-	if _, err := newTestSource(t, f.URL, nil).Stream(context.Background(), sink); err != nil {
-		t.Fatal(err)
-	}
+	stats, err := newTestSource(t, f.URL, nil).Stream(context.Background(), sink)
 
 	// Assert: topN is max(TopK, 100) = 100.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`metric "m": at least 100 labels; only those the backend listed were analysed`}; !slices.Equal(stats.Warnings, want) {
+		t.Errorf("warnings = %q; want %q", stats.Warnings, want)
+	}
 	if n := len(f.requests()); n != 2+1+100 {
 		t.Errorf("sent %d requests; want %d", n, 2+1+100)
 	}
