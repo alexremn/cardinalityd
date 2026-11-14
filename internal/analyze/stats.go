@@ -49,11 +49,13 @@ type LabelStats struct {
 	Series uint64
 	// Distinct is the number of distinct values.
 	Distinct uint64
-	// Exact is true when Distinct, Top and the entropy were computed from the
-	// full value distribution. When false, Distinct may be an estimate
-	// (HyperLogLog, about 0.8 % standard error, for a sketched label), Top
-	// counts may overestimate (by at most Series/16384 when sketched), and
-	// the entropy is an estimate.
+	// DistinctExact is false when Distinct is an estimate: a sketched label
+	// counts with HyperLogLog, about 0.8 % standard error. A backend summary
+	// reports the count itself, so it is exact.
+	DistinctExact bool
+	// Exact is true when Top and the entropy were computed from the full
+	// value distribution. When false, Top counts may overestimate (by at
+	// most Series/16384 when sketched) and the entropy is an estimate.
 	Exact bool
 	// Top holds at most TopK values, ordered by Series descending, then Value
 	// ascending.

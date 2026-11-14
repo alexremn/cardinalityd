@@ -115,9 +115,9 @@ func TestSeries_CountsLabelsMissingOnSomeSeries(t *testing.T) {
 		t.Fatalf("metric = %+v, want 4 series, complete, not summarized, no owners", m)
 	}
 	want := []LabelStats{
-		{Name: "code", Series: 3, Distinct: 2, Exact: true, Top: []source.ValueCount{{Value: "200", Series: 2}, {Value: "500", Series: 1}},
+		{Name: "code", Series: 3, Distinct: 2, DistinctExact: true, Exact: true, Top: []source.ValueCount{{Value: "200", Series: 2}, {Value: "500", Series: 1}},
 			EntropyBits: exactEntropy([]uint64{1, 2}), EntropyScore: exactEntropy([]uint64{1, 2}) / math.Log2(3), Sample: []string{"200", "500"}},
-		{Name: "path", Series: 1, Distinct: 1, Exact: true, Top: []source.ValueCount{{Value: "/a", Series: 1}}, Sample: []string{"/a"}},
+		{Name: "path", Series: 1, Distinct: 1, DistinctExact: true, Exact: true, Top: []source.ValueCount{{Value: "/a", Series: 1}}, Sample: []string{"/a"}},
 	}
 	if !reflect.DeepEqual(m.Labels, want) {
 		t.Fatalf("Labels = %+v, want %+v", m.Labels, want)

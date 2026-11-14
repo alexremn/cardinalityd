@@ -93,9 +93,11 @@ type Label struct {
 	// Series is the number of the metric's series that carry the label.
 	Series         uint64 `json:"series"`
 	DistinctValues uint64 `json:"distinct_values"`
-	// Exact is false when DistinctValues, TopValues or the entropy are
-	// estimates.
-	Exact bool `json:"exact"`
+	// DistinctValuesExact is false when DistinctValues is an estimate.
+	DistinctValuesExact bool `json:"distinct_values_exact"`
+	// DistributionExact is false when TopValues and the entropy were not
+	// computed from the label's full value distribution.
+	DistributionExact bool `json:"distribution_exact"`
 	// EntropyBits is the Shannon entropy of the label's value distribution;
 	// EntropyScore normalises it to [0,1], where 1 means one value per series.
 	EntropyBits  float64 `json:"entropy_bits"`
@@ -247,13 +249,14 @@ func buildMetric(m *analyze.MetricStats, total uint64, est Estimator) Metric {
 	for i := range m.Labels {
 		l := &m.Labels[i]
 		label := Label{
-			Name:           l.Name,
-			Series:         l.Series,
-			DistinctValues: l.Distinct,
-			Exact:          l.Exact,
-			EntropyBits:    round(l.EntropyBits, 4),
-			EntropyScore:   round(l.EntropyScore, 4),
-			TopValues:      make([]Value, 0, len(l.Top)),
+			Name:                l.Name,
+			Series:              l.Series,
+			DistinctValues:      l.Distinct,
+			DistinctValuesExact: l.DistinctExact,
+			DistributionExact:   l.Exact,
+			EntropyBits:         round(l.EntropyBits, 4),
+			EntropyScore:        round(l.EntropyScore, 4),
+			TopValues:           make([]Value, 0, len(l.Top)),
 		}
 		for _, v := range l.Top {
 			label.TopValues = append(label.TopValues, Value{

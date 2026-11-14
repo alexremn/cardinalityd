@@ -107,7 +107,7 @@ func oracleLabel(name string, counts map[string]uint64, topK, sampleSize int) La
 		score = h / math.Log2(float64(n))
 	}
 	return LabelStats{
-		Name: name, Series: n, Distinct: uint64(len(counts)), Exact: true,
+		Name: name, Series: n, Distinct: uint64(len(counts)), DistinctExact: true, Exact: true,
 		Top:         all[:min(topK, len(all))],
 		EntropyBits: h, EntropyScore: score,
 		Sample: bruteBottomK(values, sampleSize),

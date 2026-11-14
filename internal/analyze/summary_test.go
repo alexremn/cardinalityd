@@ -25,7 +25,7 @@ func TestSummary_FullDistributionIsExact(t *testing.T) {
 	want := []MetricStats{{
 		Name: "http", Series: 6, Complete: true, Summarized: true,
 		Labels: []LabelStats{{
-			Name: "code", Series: 6, Distinct: 3, Exact: true,
+			Name: "code", Series: 6, Distinct: 3, DistinctExact: true, Exact: true,
 			Top:         []source.ValueCount{{Value: "200", Series: 3}, {Value: "404", Series: 2}},
 			EntropyBits: bits, EntropyScore: bits / math.Log2(6),
 			Sample: []string{"200", "302", "404", "500"},
@@ -48,6 +48,9 @@ func TestSummary_HeadOnlyEstimatesEntropyFromAllOfTop(t *testing.T) {
 	}
 	l := a.Snapshot().Metrics[0].Labels[0]
 
+	if !l.DistinctExact {
+		t.Error("DistinctExact = false: a backend summary reports the count itself")
+	}
 	if l.Exact || l.Distinct != 10 || l.Series != 12 {
 		t.Fatalf("label = %+v, want inexact, 10 distinct, 12 series", l)
 	}

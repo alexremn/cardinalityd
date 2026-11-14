@@ -10,7 +10,7 @@ code               2   1,000     0.05  200 (900), 500 (100)
 
 #2 app_queue_depth  120 series (6.0%)  $1.20/month
 LABEL  DISTINCT  SERIES  ENTROPY  TOP VALUES
-queue  ~250,000     120     0.22  emails (60)
+queue  ~250,000     120    ~0.22  emails (60)
 
 #3 app_truncated  40 series (2.0%)  $0.40/month  [incomplete: the backend truncated this metric, its label statistics cover a subset]
 (no labels)

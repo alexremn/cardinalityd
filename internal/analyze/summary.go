@@ -71,9 +71,12 @@ func summaryLabel(l *source.LabelSummary, cfg *config) LabelStats {
 		Name:     strings.Clone(l.Name),
 		Series:   l.Series,
 		Distinct: l.Distinct,
-		Exact:    uint64(len(ranked)) >= l.Distinct,
-		Top:      top,
-		Sample:   sample.values(cfg.sampleSize),
+		// The backend counted the values itself; only the distribution may
+		// be partial.
+		DistinctExact: true,
+		Exact:         uint64(len(ranked)) >= l.Distinct,
+		Top:           top,
+		Sample:        sample.values(cfg.sampleSize),
 	}
 	if st.Exact {
 		st.EntropyBits = exactEntropy(counts)

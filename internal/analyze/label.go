@@ -93,11 +93,12 @@ func (c *valueCounts) stats(cfg *config) LabelStats {
 	counts := slices.Clone(c.counts)
 	slices.Sort(counts)
 	return LabelStats{
-		Distinct:    uint64(len(counts)),
-		Exact:       true,
-		Top:         top,
-		EntropyBits: exactEntropy(counts),
-		Sample:      sample.values(cfg.sampleSize),
+		Distinct:      uint64(len(counts)),
+		DistinctExact: true,
+		Exact:         true,
+		Top:           top,
+		EntropyBits:   exactEntropy(counts),
+		Sample:        sample.values(cfg.sampleSize),
 	}
 }
 

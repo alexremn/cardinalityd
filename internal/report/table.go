@@ -120,12 +120,8 @@ func labelTable(m *Metric) *output.Table {
 	)
 	for i := range m.Labels {
 		l := &m.Labels[i]
-		distinct := output.Count(l.DistinctValues)
-		if !l.Exact {
-			distinct = "~" + distinct
-		}
-		t.Row(l.Name, distinct, output.Count(l.Series),
-			strconv.FormatFloat(l.EntropyScore, 'f', 2, 64), topValues(l))
+		t.Row(l.Name, approx(!l.DistinctValuesExact)+output.Count(l.DistinctValues), output.Count(l.Series),
+			approx(!l.DistributionExact)+strconv.FormatFloat(l.EntropyScore, 'f', 2, 64), topValues(l))
 	}
 	return t
 }
@@ -151,12 +147,16 @@ func worstLabel(m *Metric) string {
 	}
 	// Labels arrive ordered by distinct values, highest first.
 	l := &m.Labels[0]
-	approx := ""
-	if !l.Exact {
-		approx = "~"
-	}
 	return fmt.Sprintf("%s (%s%s)", output.Truncate(output.Sanitize(l.Name), maxNameWidth-16),
-		approx, output.Count(l.DistinctValues))
+		approx(!l.DistinctValuesExact), output.Count(l.DistinctValues))
+}
+
+// approx marks an estimated number.
+func approx(estimated bool) string {
+	if estimated {
+		return "~"
+	}
+	return ""
 }
 
 func incompleteNote(m *Metric) string {

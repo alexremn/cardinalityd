@@ -116,12 +116,13 @@
     "label": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["name", "series", "distinct_values", "exact", "entropy_bits", "entropy_score", "top_values"],
+      "required": ["name", "series", "distinct_values", "distinct_values_exact", "distribution_exact", "entropy_bits", "entropy_score", "top_values"],
       "properties": {
         "name": {"type": "string"},
         "series": {"$ref": "#/$defs/count", "description": "Series of the metric that carry the label."},
         "distinct_values": {"$ref": "#/$defs/count"},
-        "exact": {"type": "boolean", "description": "False when distinct_values, top_values or the entropy are estimates."},
+        "distinct_values_exact": {"type": "boolean", "description": "False when distinct_values is an estimate (about 0.8 % standard error)."},
+        "distribution_exact": {"type": "boolean", "description": "False when top_values and the entropy were not computed from the label's full value distribution: top_values counts may then overestimate and the entropy is an estimate."},
         "entropy_bits": {"type": "number", "minimum": 0, "description": "Shannon entropy of the label's value distribution."},
         "entropy_score": {"$ref": "#/$defs/ratio", "description": "entropy_bits normalised to [0,1]; 1 means one value per series."},
         "top_values": {

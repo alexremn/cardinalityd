@@ -61,6 +61,9 @@ func TestLabel_OneMoreDistinctSwitchesToSketchKeepingCounts(t *testing.T) {
 	feed(l, cfg, "v5")
 	got := l.stats("id", cfg)
 
+	if got.DistinctExact {
+		t.Error("DistinctExact = true for a sketched label: its count is a HyperLogLog estimate")
+	}
 	if got.Exact || l.sketch == nil || l.exact.index != nil {
 		t.Fatalf("Exact = %v, sketch %v, exact map %v: want switched to sketch", got.Exact, l.sketch != nil, l.exact.index != nil)
 	}

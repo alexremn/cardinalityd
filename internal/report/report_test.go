@@ -48,7 +48,7 @@ func snapshot() analyze.Snapshot {
 				Name: "app_requests_total", Series: 1000, Observed: 1000, Complete: true,
 				Labels: []analyze.LabelStats{
 					{
-						Name: "request_id", Series: 1000, Distinct: 1000, Exact: true,
+						Name: "request_id", Series: 1000, Distinct: 1000, DistinctExact: true, Exact: true,
 						Top: []source.ValueCount{
 							{Value: "0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11", Series: 1},
 							{Value: "3a1f9f42-77c1-4d0b-8a3e-5a7d1c9e2b44", Series: 1},
@@ -57,7 +57,7 @@ func snapshot() analyze.Snapshot {
 						Sample: uuidSample(),
 					},
 					{
-						Name: "code", Series: 1000, Distinct: 2, Exact: true,
+						Name: "code", Series: 1000, Distinct: 2, DistinctExact: true, Exact: true,
 						Top: []source.ValueCount{
 							{Value: "200", Series: 900},
 							{Value: "500", Series: 100},
@@ -72,7 +72,7 @@ func snapshot() analyze.Snapshot {
 				Name: "app_queue_depth", Series: 120, Observed: 120, Complete: true,
 				Labels: []analyze.LabelStats{
 					{
-						Name: "queue", Series: 120, Distinct: 250_000, Exact: false,
+						Name: "queue", Series: 120, Distinct: 250_000, DistinctExact: false, Exact: false,
 						Top:         []source.ValueCount{{Value: "emails", Series: 60}},
 						EntropyBits: 1.5, EntropyScore: 0.2171,
 						Sample: []string{"emails", "invoices", "webhooks"},
@@ -145,7 +145,7 @@ func TestBuild_MetricsAndLabels(t *testing.T) {
 		t.Errorf("metric[0] = %+v", m)
 	}
 	l := m.Labels[0]
-	if l.Name != "request_id" || l.DistinctValues != 1000 || l.Series != 1000 || !l.Exact {
+	if l.Name != "request_id" || l.DistinctValues != 1000 || l.Series != 1000 || !l.DistinctValuesExact || !l.DistributionExact {
 		t.Errorf("label[0] = %+v", l)
 	}
 	if l.EntropyBits != 9.9658 || l.EntropyScore != 1 {
@@ -154,8 +154,8 @@ func TestBuild_MetricsAndLabels(t *testing.T) {
 	if got := m.Labels[1].TopValues[0]; got != (Value{Value: "200", Series: 900, Share: 0.9}) {
 		t.Errorf("top value = %+v", got)
 	}
-	if got := r.Metrics[1].Labels[0]; got.Exact || got.DistinctValues != 250_000 {
-		t.Errorf("estimated label = %+v, want exact=false", got)
+	if got := r.Metrics[1].Labels[0]; got.DistinctValuesExact || got.DistributionExact || got.DistinctValues != 250_000 {
+		t.Errorf("estimated label = %+v, want both exactness flags false", got)
 	}
 	if r.Metrics[2].Complete {
 		t.Error("truncated metric must be reported as incomplete")

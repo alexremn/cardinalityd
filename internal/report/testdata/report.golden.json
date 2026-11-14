@@ -37,7 +37,8 @@
           "name": "request_id",
           "series": 1000,
           "distinct_values": 1000,
-          "exact": true,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
           "entropy_bits": 9.9658,
           "entropy_score": 1,
           "top_values": [
@@ -57,7 +58,8 @@
           "name": "code",
           "series": 1000,
           "distinct_values": 2,
-          "exact": true,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
           "entropy_bits": 0.469,
           "entropy_score": 0.0471,
           "top_values": [
@@ -96,7 +98,8 @@
           "name": "queue",
           "series": 120,
           "distinct_values": 250000,
-          "exact": false,
+          "distinct_values_exact": false,
+          "distribution_exact": false,
           "entropy_bits": 1.5,
           "entropy_score": 0.2171,
           "top_values": [
