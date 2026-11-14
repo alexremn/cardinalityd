@@ -1,0 +1,255 @@
+package cli
+
+import (
+	"fmt"
+	"net/netip"
+	"net/url"
+	"time"
+
+	"github.com/spf13/pflag"
+
+	"github.com/alexremn/cardinalityd/internal/analyze"
+	"github.com/alexremn/cardinalityd/internal/config"
+	"github.com/alexremn/cardinalityd/internal/heuristics"
+	"github.com/alexremn/cardinalityd/internal/source/promapi"
+)
+
+const (
+	sourceScrape  = "scrape"
+	sourcePromAPI = "prom-api"
+
+	formatTable = "table"
+	formatJSON  = "json"
+
+	defaultLimit    = 20
+	defaultPricing  = "selfhosted"
+	defaultTimeout  = 2 * time.Minute
+	maxTopK         = 1000 // VictoriaMetrics refuses a larger topN by default
+	maxConcurrency  = 64
+	flagLimit       = "limit"
+	flagConfig      = "config"
+	userAgentPrefix = "cardinalityd/"
+
+	// Credentials come from files or the environment, never from flags:
+	// command lines are visible to every process on the machine.
+	envBearerToken   = "CARDINALITYD_BEARER_TOKEN"
+	envBasicPassword = "CARDINALITYD_BASIC_AUTH_PASSWORD"
+)
+
+// options holds the flags shared by the commands.
+type options struct {
+	source string
+	target string
+	format string
+
+	limit    int
+	limitSet bool
+	metrics  []string
+
+	topK          int
+	exactLimit    int
+	pricing       string
+	pricesFile    string
+	teamsFile     string
+	ignoreLabels  []string
+	minConfidence float64
+
+	concurrency        int
+	maxSeriesPerMetric int
+	lookback           time.Duration
+
+	timeout           time.Duration
+	bearerTokenFile   string
+	basicUser         string
+	basicPasswordFile string
+	headers           []string
+	caFile            string
+	insecure          bool
+
+	configFile string
+}
+
+// register declares the flags. Commands that analyse a set of metrics also
+// get the selection and format flags.
+func (o *options) register(f *pflag.FlagSet, selection bool) {
+	f.StringVar(&o.source, "source", "", "where to read series from: scrape or prom-api (required)")
+	f.StringVarP(&o.target, "target", "t", "",
+		"scrape: URL, file or - for stdin; prom-api: base URL of the API (required)")
+	if selection {
+		f.StringVar(&o.format, "format", formatTable, "output format: table or json")
+		f.IntVar(&o.limit, flagLimit, defaultLimit,
+			"analyse the N metrics with the most series, 0 for all; scrape analyses all unless set")
+		f.StringArrayVar(&o.metrics, "metric", nil, "analyse only this metric (repeatable)")
+	}
+	f.IntVar(&o.topK, "top-k", analyze.DefaultTopK, "top values reported per label")
+	f.IntVar(&o.exactLimit, "exact-limit", analyze.DefaultExactLimit,
+		"distinct values per label counted exactly before switching to estimates")
+
+	f.StringVar(&o.pricing, "pricing", defaultPricing, "pricing provider for the cost estimates")
+	f.StringVar(&o.pricesFile, "prices", "", "price data file replacing the built-in one")
+	f.StringVar(&o.teamsFile, "teams", "", "ownership rules file attributing series to teams")
+	f.StringArrayVar(&o.ignoreLabels, "ignore-label", nil,
+		"label the heuristics never flag (repeatable; replaces the default le, quantile, instance, job)")
+	f.Float64Var(&o.minConfidence, "min-confidence", heuristics.DefaultMinConfidence,
+		"findings below this confidence are not reported")
+
+	f.IntVar(&o.concurrency, "concurrency", promapi.DefaultConcurrency, "prom-api: maximum concurrent requests")
+	f.IntVar(&o.maxSeriesPerMetric, "max-series-per-metric", promapi.DefaultMaxSeriesPerMetric,
+		"prom-api: series fetched per metric; larger metrics are reported as incomplete")
+	f.DurationVar(&o.lookback, "lookback", promapi.DefaultLookback,
+		"prom-api: analyse series active within this window")
+
+	f.DurationVar(&o.timeout, "timeout", defaultTimeout, "timeout of one HTTP request")
+	f.StringVar(&o.bearerTokenFile, "bearer-token-file", "",
+		"file holding a bearer token (or set "+envBearerToken+")")
+	f.StringVar(&o.basicUser, "basic-auth-user", "", "user for HTTP basic authentication")
+	f.StringVar(&o.basicPasswordFile, "basic-auth-password-file", "",
+		"file holding the basic authentication password (or set "+envBasicPassword+")")
+	f.StringArrayVar(&o.headers, "header", nil, `extra request header as "Name: value" (repeatable)`)
+	f.StringVar(&o.caFile, "tls-ca-file", "", "PEM bundle of additional trusted certificate authorities")
+	f.BoolVar(&o.insecure, "tls-insecure-skip-verify", false, "do not verify the server's TLS certificate")
+
+	f.StringVar(&o.configFile, flagConfig, "", "YAML file with defaults for these flags, keyed by flag name")
+}
+
+// validate checks the flag values that do not need I/O.
+func (o *options) validate() error {
+	switch o.source {
+	case sourceScrape, sourcePromAPI:
+	case "":
+		return usagef("--source is required: %s or %s", sourceScrape, sourcePromAPI)
+	default:
+		return usagef("unknown --source %q: use %s or %s", o.source, sourceScrape, sourcePromAPI)
+	}
+	if o.target == "" {
+		return usagef("--target is required")
+	}
+	if o.format != formatTable && o.format != formatJSON {
+		return usagef("unknown --format %q: use %s or %s", o.format, formatTable, formatJSON)
+	}
+	if o.limit < 0 {
+		return usagef("--limit must not be negative")
+	}
+	for _, m := range o.metrics {
+		if m == "" {
+			return usagef("--metric must not be empty")
+		}
+	}
+	if o.topK < 1 || o.topK > maxTopK {
+		return usagef("--top-k must be between 1 and %d", maxTopK)
+	}
+	if o.exactLimit < 1 {
+		return usagef("--exact-limit must be at least 1")
+	}
+	if o.minConfidence <= 0 || o.minConfidence > 1 {
+		return usagef("--min-confidence must be above 0 and at most 1")
+	}
+	if o.concurrency < 1 || o.concurrency > maxConcurrency {
+		return usagef("--concurrency must be between 1 and %d", maxConcurrency)
+	}
+	if o.maxSeriesPerMetric < 1 {
+		return usagef("--max-series-per-metric must be at least 1")
+	}
+	if o.lookback <= 0 {
+		return usagef("--lookback must be positive")
+	}
+	if o.timeout < 0 {
+		return usagef("--timeout must not be negative")
+	}
+	if o.basicPasswordFile != "" && o.basicUser == "" {
+		return usagef("--basic-auth-password-file needs --basic-auth-user")
+	}
+	return nil
+}
+
+// reportLimit is the number of metrics the report keeps; zero keeps all.
+// Reading an exposition costs the same whatever the limit, so a scrape is
+// analysed in full unless the user asked for less.
+func (o *options) reportLimit() int {
+	if len(o.metrics) > 0 {
+		return 0
+	}
+	if o.source == sourceScrape && !o.limitSet {
+		return 0
+	}
+	return o.limit
+}
+
+// httpSettings resolves credentials and returns the target without them.
+func (o *options) httpSettings(getenv func(string) string) (string, config.HTTP, error) {
+	target := o.target
+	h := config.HTTP{
+		Timeout:            o.timeout,
+		BasicUser:          o.basicUser,
+		CAFile:             o.caFile,
+		InsecureSkipVerify: o.insecure,
+	}
+	// Credentials embedded in the URL are moved into the client so the URL
+	// that reaches errors, warnings and the report never carries them.
+	if u, err := url.Parse(target); err == nil && u.User != nil && (u.Scheme == "http" || u.Scheme == "https") {
+		if h.BasicUser != "" {
+			return "", config.HTTP{}, usagef("credentials are given both in --target and with --basic-auth-user")
+		}
+		h.BasicUser = u.User.Username()
+		h.BasicPassword, _ = u.User.Password()
+		u.User = nil
+		target = u.String()
+	}
+	token, err := config.Secret(o.bearerTokenFile, envBearerToken, getenv)
+	if err != nil {
+		return "", config.HTTP{}, err
+	}
+	h.BearerToken = token
+	if h.BasicUser != "" && h.BasicPassword == "" {
+		password, err := config.Secret(o.basicPasswordFile, envBasicPassword, getenv)
+		if err != nil {
+			return "", config.HTTP{}, err
+		}
+		h.BasicPassword = password
+	}
+	for _, raw := range o.headers {
+		header, err := config.ParseHeader(raw)
+		if err != nil {
+			return "", config.HTTP{}, usageError{err: err}
+		}
+		h.Headers = append(h.Headers, header)
+	}
+	return target, h, nil
+}
+
+// plaintextCredentialWarning returns a warning when credentials would cross
+// the network unencrypted, and "" otherwise. Loopback targets are exempt:
+// nothing leaves the machine.
+func plaintextCredentialWarning(target string, h config.HTTP) string {
+	if h.BearerToken == "" && h.BasicUser == "" {
+		return ""
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme != "http" {
+		return ""
+	}
+	host := u.Hostname()
+	if host == "localhost" {
+		return ""
+	}
+	if addr, err := netip.ParseAddr(host); err == nil && addr.IsLoopback() {
+		return ""
+	}
+	return fmt.Sprintf("credentials are sent unencrypted to %s: the target uses http, not https", u.Host)
+}
+
+// displayTarget is the target as it may appear in output: without
+// credentials and without a query string, which can carry tokens.
+func displayTarget(target string) string {
+	if target == "-" {
+		return "stdin"
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Host == "" {
+		return target
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}

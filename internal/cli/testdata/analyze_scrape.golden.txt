@@ -1,0 +1,84 @@
+Source:   scrape stdin
+Series:   487 total, 487 analyzed in 14 metrics
+Cost:     $0.03/month estimated for the analyzed series (selfhosted, price data of 2026-11-14)
+Findings: 7
+
+#1 fixture_http_requests_total  120 series (24.6%)  <$0.01/month
+LABEL    DISTINCT  SERIES  ENTROPY  TOP VALUES
+handler         6     120     0.37  /api/v1/orders (20), /api/v1/products (20), /api/v1/search (20), …
+code            5     120     0.34  200 (24), 201 (24), 400 (24), …
+method          4     120     0.29  DELETE (30), GET (30), POST (30), …
+
+#2 fixture_request_duration_seconds_bucket  72 series (14.8%)  <$0.01/month
+LABEL    DISTINCT  SERIES  ENTROPY  TOP VALUES
+le             12      72     0.58  +Inf (6), 0.005 (6), 0.01 (6), …
+handler         6      72     0.42  /api/v1/orders (12), /api/v1/products (12), /api/v1/search (12), …
+
+#3 fixture_cpu_seconds_total  64 series (13.1%)  <$0.01/month
+LABEL  DISTINCT  SERIES  ENTROPY  TOP VALUES
+cpu          16      64     0.67  0 (4), 1 (4), 10 (4), …
+mode          4      64     0.33  idle (16), iowait (16), system (16), …
+
+#4 fixture_hex_spans_total  30 series (6.2%)  <$0.01/month
+LABEL     DISTINCT  SERIES  ENTROPY  TOP VALUES
+trace_id        30      30     1.00  0304f5a4822fcb6946e4fd7… (1), 0f14e13e03ae3c1156d5875… (1), 236cab1ef7a7843bea3095a… (1), …
+env              3      30     0.32  dev (10), prod (10), staging (10)
+
+#5 fixture_ip_connections  30 series (6.2%)  <$0.01/month
+LABEL      DISTINCT  SERIES  ENTROPY  TOP VALUES
+client_ip        30      30     1.00  10.126.127.105 (1), 102.167.53.70 (1), 112.0.67.144 (1), …
+env               3      30     0.32  dev (10), prod (10), staging (10)
+
+#6 fixture_numeric_orders_total  30 series (6.2%)  <$0.01/month
+LABEL     DISTINCT  SERIES  ENTROPY  TOP VALUES
+order_id        30      30     1.00  13186 (1), 1516516 (1), 1765078 (1), …
+env              3      30     0.32  dev (10), prod (10), staging (10)
+
+#7 fixture_path_requests_total  30 series (6.2%)  <$0.01/month
+LABEL  DISTINCT  SERIES  ENTROPY  TOP VALUES
+path         30      30     1.00  /api/users/11542076/ord… (1), /api/users/15473427/ord… (1), /api/users/1606724/orde… (1), …
+env           3      30     0.32  dev (10), prod (10), staging (10)
+
+#8 fixture_pod_restarts_total  30 series (6.2%)  <$0.01/month
+LABEL  DISTINCT  SERIES  ENTROPY  TOP VALUES
+pod          30      30     1.00  checkout-26c87zpgk-zr9ff (1), checkout-6gjqj8m2g-m4l7k (1), checkout-8lng6cx9n-t5zrh (1), …
+env           3      30     0.32  dev (10), prod (10), staging (10)
+
+#9 fixture_timestamp_events_total  30 series (6.2%)  <$0.01/month
+LABEL       DISTINCT  SERIES  ENTROPY  TOP VALUES
+started_at        30      30     1.00  2020-01-30T20:43:07Z (1), 2021-01-18T16:33:22Z (1), 2021-04-07T01:26:50Z (1), …
+env                3      30     0.32  dev (10), prod (10), staging (10)
+
+#10 fixture_uuid_requests_total  30 series (6.2%)  <$0.01/month
+LABEL       DISTINCT  SERIES  ENTROPY  TOP VALUES
+request_id        30      30     1.00  01737567-9d6b-49ea-9bd3… (1), 081d4f9a-327f-4cf1-a05d… (1), 18c99379-ecb4-4bd0-8655… (1), …
+env                3      30     0.32  dev (10), prod (10), staging (10)
+
+#11 fixture_queue_depth  8 series (1.6%)  <$0.01/month
+LABEL  DISTINCT  SERIES  ENTROPY  TOP VALUES
+queue         8       8     1.00  billing (1), emails (1), exports (1), …
+
+#12 fixture_request_duration_seconds_count  6 series (1.2%)  <$0.01/month
+LABEL    DISTINCT  SERIES  ENTROPY  TOP VALUES
+handler         6       6     1.00  /api/v1/orders (1), /api/v1/products (1), /api/v1/search (1), …
+
+#13 fixture_request_duration_seconds_sum  6 series (1.2%)  <$0.01/month
+LABEL    DISTINCT  SERIES  ENTROPY  TOP VALUES
+handler         6       6     1.00  /api/v1/orders (1), /api/v1/products (1), /api/v1/search (1), …
+
+#14 fixture_build_info  1 series (0.2%)  <$0.01/month
+LABEL      DISTINCT  SERIES  ENTROPY  TOP VALUES
+goversion         1       1     0.00  go1.26.7 (1)
+version           1       1     0.00  1.4.2 (1)
+
+FINDINGS
+METRIC                          LABEL       FINDING       CONFIDENCE  DISTINCT  EXAMPLE                               FIX
+fixture_uuid_requests_total     request_id  uuid                 91%        30  01737567-9d6b-49ea-9bd3-24dc0cc2cafe  drop-label
+fixture_pod_restarts_total      pod         pod-suffix           86%        30  checkout-26c87zpgk-zr9ff              drop-label
+fixture_timestamp_events_total  started_at  timestamp            86%        30  2020-01-30T20:43:07Z                  drop-label
+fixture_hex_spans_total         trace_id    hex-id               81%        30  0304f5a4822fcb6946e4fd7bb3a6e97a      drop-label
+fixture_ip_connections          client_ip   ip-address           81%        30  10.126.127.105                        drop-label
+fixture_path_requests_total     path        path-with-id         81%        30  /api/users/11542076/orders            normalize-label
+fixture_numeric_orders_total    order_id    numeric-id           72%        30  13186                                 drop-label
+
+Run `cardinalityd fix <metric>` with the same source flags for relabel configuration.

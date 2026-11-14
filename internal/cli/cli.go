@@ -1,0 +1,192 @@
+// Package cli wires the command line to the analysis packages. It holds no
+// analysis logic of its own.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/alexremn/cardinalityd/internal/buildinfo"
+	"github.com/alexremn/cardinalityd/internal/fix"
+	"github.com/alexremn/cardinalityd/internal/output"
+	"github.com/alexremn/cardinalityd/internal/report"
+)
+
+// Process exit codes.
+const (
+	ExitOK    = 0
+	ExitError = 1
+	ExitUsage = 2
+)
+
+// IO is the process environment a command runs in.
+type IO struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	// Getenv looks up an environment variable.
+	Getenv func(string) string
+	// Now is the clock used to stamp reports and bound queries.
+	Now func() time.Time
+}
+
+// usageError marks a mistake in how the command was invoked.
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+func usagef(format string, args ...any) error {
+	return usageError{err: fmt.Errorf(format, args...)}
+}
+
+// Execute runs the command line and returns the process exit code.
+func Execute(ctx context.Context, args []string, streams IO) int {
+	root := newRoot(streams)
+	// A nil slice would make cobra fall back to os.Args.
+	root.SetArgs(append([]string{}, args...))
+	err := root.ExecuteContext(ctx)
+	if err == nil {
+		return ExitOK
+	}
+	// Errors can quote text received from a server; never let it reach the
+	// terminal raw.
+	for line := range strings.SplitSeq(err.Error(), "\n") {
+		fmt.Fprintf(streams.Stderr, "error: %s\n", output.Sanitize(line))
+	}
+	var usage usageError
+	if errors.As(err, &usage) {
+		fmt.Fprintln(streams.Stderr, "Run 'cardinalityd --help' for usage.")
+		return ExitUsage
+	}
+	return ExitError
+}
+
+func newRoot(streams IO) *cobra.Command {
+	root := &cobra.Command{
+		Use:   "cardinalityd",
+		Short: "Find the metrics and labels that drive time series cardinality",
+		Long: `cardinalityd analyses the cardinality of Prometheus and OpenMetrics metrics.
+
+It reads series from a scraped exposition endpoint or from the HTTP API of a
+Prometheus-compatible backend, and reports per metric: series, labels,
+distinct values, top values and entropy per label, an estimated cost, and
+labels whose values look unbounded.`,
+		Version:       buildinfo.Version,
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		Args:          usageArgs(cobra.NoArgs),
+		RunE:          func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
+	}
+	root.SetIn(streams.Stdin)
+	root.SetOut(streams.Stdout)
+	root.SetErr(streams.Stderr)
+	root.SetVersionTemplate(fmt.Sprintf("cardinalityd %s (commit %s, built %s)\n",
+		buildinfo.Version, buildinfo.Commit, buildinfo.Date))
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err: err} })
+	root.AddCommand(newAnalyze(streams), newTop(streams), newFix(streams))
+	return root
+}
+
+// usageArgs makes argument-count mistakes exit with the usage code.
+func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := check(cmd, args); err != nil {
+			return usageError{err: err}
+		}
+		return nil
+	}
+}
+
+const sourceExamples = `  # A /metrics endpoint, a file, or stdin
+  cardinalityd %[1]s --source scrape --target http://localhost:9100/metrics
+  curl -s http://localhost:9100/metrics | cardinalityd %[1]s --source scrape --target -
+
+  # A Prometheus or VictoriaMetrics server
+  cardinalityd %[1]s --source prom-api --target http://localhost:9090`
+
+func newAnalyze(streams IO) *cobra.Command {
+	o := &options{}
+	cmd := &cobra.Command{
+		Use:     "analyze --source scrape|prom-api --target TARGET",
+		Short:   "Report series, labels, distinct values, top values and entropy per metric",
+		Example: fmt.Sprintf(sourceExamples, "analyze"),
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r, err := o.run(cmd, streams)
+			if err != nil {
+				return err
+			}
+			if o.format == formatJSON {
+				return output.WriteJSON(streams.Stdout, r)
+			}
+			return report.WriteAnalyze(streams.Stdout, r)
+		},
+	}
+	o.register(cmd.Flags(), true)
+	return cmd
+}
+
+func newTop(streams IO) *cobra.Command {
+	o := &options{}
+	cmd := &cobra.Command{
+		Use:     "top --source scrape|prom-api --target TARGET",
+		Short:   "Rank the worst offenders by series and estimated cost",
+		Example: fmt.Sprintf(sourceExamples, "top"),
+		Args:    usageArgs(cobra.NoArgs),
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			r, err := o.run(cmd, streams)
+			if err != nil {
+				return err
+			}
+			if o.format == formatJSON {
+				return output.WriteJSON(streams.Stdout, r)
+			}
+			return report.WriteTop(streams.Stdout, r, o.limit)
+		},
+	}
+	o.register(cmd.Flags(), true)
+	return cmd
+}
+
+func newFix(streams IO) *cobra.Command {
+	o := &options{format: formatTable}
+	cmd := &cobra.Command{
+		Use:   "fix METRIC --source scrape|prom-api --target TARGET",
+		Short: "Suggest relabel configuration for the findings on one metric",
+		Long: `Prints a metric_relabel_configs fragment for every finding on the metric,
+with the alternatives commented out.
+
+Read the caveats in the output: removing or rewriting a label merges series,
+and Prometheus does not aggregate merged samples. The findings and their fixes
+are also part of 'analyze --format json'.`,
+		Example: `  cardinalityd fix http_requests_total --source prom-api --target http://localhost:9090`,
+		Args:    usageArgs(cobra.ExactArgs(1)),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			metric := args[0]
+			if metric == "" {
+				return usagef("the metric name must not be empty")
+			}
+			o.metrics = []string{metric}
+			r, err := o.run(cmd, streams)
+			if err != nil {
+				return err
+			}
+			if !report.HasMetric(r, metric) {
+				return fmt.Errorf("metric %q was not found at the source", metric)
+			}
+			for _, warning := range r.Warnings {
+				fmt.Fprintf(streams.Stderr, "warning: %s\n", output.Sanitize(warning))
+			}
+			return fix.WriteYAML(streams.Stdout, metric, report.Suggestions(r, metric))
+		},
+	}
+	o.register(cmd.Flags(), false)
+	return cmd
+}

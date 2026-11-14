@@ -1,0 +1,24 @@
+Source:   scrape stdin
+Series:   487 total, 406 analyzed in 8 metrics
+Cost:     $0.03/month estimated for the analyzed series (selfhosted, price data of 2026-11-14)
+Findings: 5
+
+RANK  METRIC                                   SERIES  SHARE  COST/MONTH  WORST LABEL     FINDINGS
+   1  fixture_http_requests_total                 120  24.6%      <$0.01  handler (6)            0
+   2  fixture_request_duration_seconds_bucket      72  14.8%      <$0.01  le (12)                0
+   3  fixture_cpu_seconds_total                    64  13.1%      <$0.01  cpu (16)               0
+   4  fixture_hex_spans_total                      30   6.2%      <$0.01  trace_id (30)          1
+   5  fixture_ip_connections                       30   6.2%      <$0.01  client_ip (30)         1
+   6  fixture_numeric_orders_total                 30   6.2%      <$0.01  order_id (30)          1
+   7  fixture_path_requests_total                  30   6.2%      <$0.01  path (30)              1
+   8  fixture_pod_restarts_total                   30   6.2%      <$0.01  pod (30)               1
+
+FINDINGS
+METRIC                        LABEL      FINDING       CONFIDENCE  DISTINCT  EXAMPLE                           FIX
+fixture_pod_restarts_total    pod        pod-suffix           86%        30  checkout-26c87zpgk-zr9ff          drop-label
+fixture_hex_spans_total       trace_id   hex-id               81%        30  0304f5a4822fcb6946e4fd7bb3a6e97a  drop-label
+fixture_ip_connections        client_ip  ip-address           81%        30  10.126.127.105                    drop-label
+fixture_path_requests_total   path       path-with-id         81%        30  /api/users/11542076/orders        normalize-label
+fixture_numeric_orders_total  order_id   numeric-id           72%        30  13186                             drop-label
+
+Run `cardinalityd fix <metric>` with the same source flags for relabel configuration.

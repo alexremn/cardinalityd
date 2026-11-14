@@ -1,14 +1,26 @@
-// Command cardinalityd analyses metric cardinality.
+// Command cardinalityd analyses the cardinality of Prometheus and OpenMetrics
+// metrics.
 package main
 
 import (
-	"fmt"
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
-	"github.com/alexremn/cardinalityd/internal/buildinfo"
+	"github.com/alexremn/cardinalityd/internal/cli"
 )
 
 func main() {
-	// Replaced by internal/cli once the commands land.
-	fmt.Fprintf(os.Stdout, "cardinalityd %s (%s, %s)\n", buildinfo.Version, buildinfo.Commit, buildinfo.Date)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := cli.Execute(ctx, os.Args[1:], cli.IO{
+		Stdin:  os.Stdin,
+		Stdout: os.Stdout,
+		Stderr: os.Stderr,
+		Getenv: os.Getenv,
+		Now:    time.Now,
+	})
+	stop()
+	os.Exit(code)
 }

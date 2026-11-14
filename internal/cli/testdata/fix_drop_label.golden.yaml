@@ -1,0 +1,17 @@
+# Suggested metric_relabel_configs for metric "fixture_uuid_requests_total".
+# Fix the instrumentation first; these rules only limit the damage at scrape time.
+metric_relabel_configs:
+    # Label "request_id": heuristic "uuid", confidence 0.91.
+    # Recommendation: Remove the label in the instrumentation: identifiers belong in logs, traces or exemplars, not in metric labels.
+    # Option: Drop the label at scrape time.
+    # Caveat: Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.
+    - source_labels: [__name__]
+      regex: fixture_uuid_requests_total
+      target_label: request_id
+      replacement: ""
+    # Alternatives, commented out; uncomment one to use it instead:
+    # Option: Drop the whole metric at scrape time.
+    # Caveat: Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.
+    # - source_labels: [__name__]
+    #   regex: fixture_uuid_requests_total
+    #   action: drop

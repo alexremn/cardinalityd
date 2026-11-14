@@ -1,0 +1,1577 @@
+{
+  "schema_version": "1",
+  "tool": {
+    "name": "cardinalityd",
+    "version": "dev"
+  },
+  "generated_at": "2026-11-14T12:00:00Z",
+  "source": {
+    "type": "scrape",
+    "target": "stdin"
+  },
+  "pricing": {
+    "provider": "selfhosted",
+    "unit": "active series",
+    "currency": "USD",
+    "data_version": 1,
+    "data_updated": "2026-11-14"
+  },
+  "summary": {
+    "total_series": 487,
+    "analyzed_series": 487,
+    "analyzed_metrics": 14,
+    "findings": 7,
+    "estimated_monthly_cost_usd": 0.0326
+  },
+  "metrics": [
+    {
+      "name": "fixture_http_requests_total",
+      "series": 120,
+      "share": 0.246407,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.008,
+      "labels": [
+        {
+          "name": "handler",
+          "series": 120,
+          "distinct_values": 6,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 2.585,
+          "entropy_score": 0.3743,
+          "top_values": [
+            {
+              "value": "/api/v1/orders",
+              "series": 20,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/products",
+              "series": 20,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/search",
+              "series": 20,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/users",
+              "series": 20,
+              "share": 0.166667
+            },
+            {
+              "value": "/healthz",
+              "series": 20,
+              "share": 0.166667
+            },
+            {
+              "value": "/metrics",
+              "series": 20,
+              "share": 0.166667
+            }
+          ]
+        },
+        {
+          "name": "code",
+          "series": 120,
+          "distinct_values": 5,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 2.3219,
+          "entropy_score": 0.3362,
+          "top_values": [
+            {
+              "value": "200",
+              "series": 24,
+              "share": 0.2
+            },
+            {
+              "value": "201",
+              "series": 24,
+              "share": 0.2
+            },
+            {
+              "value": "400",
+              "series": 24,
+              "share": 0.2
+            },
+            {
+              "value": "404",
+              "series": 24,
+              "share": 0.2
+            },
+            {
+              "value": "500",
+              "series": 24,
+              "share": 0.2
+            }
+          ]
+        },
+        {
+          "name": "method",
+          "series": 120,
+          "distinct_values": 4,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 2,
+          "entropy_score": 0.2896,
+          "top_values": [
+            {
+              "value": "DELETE",
+              "series": 30,
+              "share": 0.25
+            },
+            {
+              "value": "GET",
+              "series": 30,
+              "share": 0.25
+            },
+            {
+              "value": "POST",
+              "series": 30,
+              "share": 0.25
+            },
+            {
+              "value": "PUT",
+              "series": 30,
+              "share": 0.25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_request_duration_seconds_bucket",
+      "series": 72,
+      "share": 0.147844,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.0048,
+      "labels": [
+        {
+          "name": "le",
+          "series": 72,
+          "distinct_values": 12,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 3.585,
+          "entropy_score": 0.581,
+          "top_values": [
+            {
+              "value": "+Inf",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "0.005",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "0.01",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "0.025",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "0.05",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "0.1",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "0.25",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "0.5",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "1.0",
+              "series": 6,
+              "share": 0.083333
+            },
+            {
+              "value": "10.0",
+              "series": 6,
+              "share": 0.083333
+            }
+          ]
+        },
+        {
+          "name": "handler",
+          "series": 72,
+          "distinct_values": 6,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 2.585,
+          "entropy_score": 0.419,
+          "top_values": [
+            {
+              "value": "/api/v1/orders",
+              "series": 12,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/products",
+              "series": 12,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/search",
+              "series": 12,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/users",
+              "series": 12,
+              "share": 0.166667
+            },
+            {
+              "value": "/healthz",
+              "series": 12,
+              "share": 0.166667
+            },
+            {
+              "value": "/metrics",
+              "series": 12,
+              "share": 0.166667
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_cpu_seconds_total",
+      "series": 64,
+      "share": 0.131417,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.0043,
+      "labels": [
+        {
+          "name": "cpu",
+          "series": 64,
+          "distinct_values": 16,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4,
+          "entropy_score": 0.6667,
+          "top_values": [
+            {
+              "value": "0",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "1",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "10",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "11",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "12",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "13",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "14",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "15",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "2",
+              "series": 4,
+              "share": 0.0625
+            },
+            {
+              "value": "3",
+              "series": 4,
+              "share": 0.0625
+            }
+          ]
+        },
+        {
+          "name": "mode",
+          "series": 64,
+          "distinct_values": 4,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 2,
+          "entropy_score": 0.3333,
+          "top_values": [
+            {
+              "value": "idle",
+              "series": 16,
+              "share": 0.25
+            },
+            {
+              "value": "iowait",
+              "series": 16,
+              "share": 0.25
+            },
+            {
+              "value": "system",
+              "series": 16,
+              "share": 0.25
+            },
+            {
+              "value": "user",
+              "series": 16,
+              "share": 0.25
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_hex_spans_total",
+      "series": 30,
+      "share": 0.061602,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.002,
+      "labels": [
+        {
+          "name": "trace_id",
+          "series": 30,
+          "distinct_values": 30,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4.9069,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "0304f5a4822fcb6946e4fd7bb3a6e97a",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "0f14e13e03ae3c1156d5875f226f9c6c",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "236cab1ef7a7843bea3095a8b61abef0",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "25abe21c27976961641a0e46638847ee",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2e465db3dcece6d333dd2947821da1e4",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "35525c63b27c08f328338348163405b0",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "44b784f8b0de53954bb91bc9b72975d2",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "4a954b7c1852bb787184db8335dad994",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "5638cafe9b589a24a1cbe3262e2744a8",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "600f7635ef0fbd05c3ec6114630a8c42",
+              "series": 1,
+              "share": 0.033333
+            }
+          ]
+        },
+        {
+          "name": "env",
+          "series": 30,
+          "distinct_values": 3,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 1.585,
+          "entropy_score": 0.323,
+          "top_values": [
+            {
+              "value": "dev",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "prod",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "staging",
+              "series": 10,
+              "share": 0.333333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_ip_connections",
+      "series": 30,
+      "share": 0.061602,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.002,
+      "labels": [
+        {
+          "name": "client_ip",
+          "series": 30,
+          "distinct_values": 30,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4.9069,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "10.126.127.105",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "102.167.53.70",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "112.0.67.144",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "12.46.185.36",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "140.231.122.180",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "159.148.66.69",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "161.109.78.74",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "164.253.70.186",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "167.126.8.109",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "167.222.64.98",
+              "series": 1,
+              "share": 0.033333
+            }
+          ]
+        },
+        {
+          "name": "env",
+          "series": 30,
+          "distinct_values": 3,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 1.585,
+          "entropy_score": 0.323,
+          "top_values": [
+            {
+              "value": "dev",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "prod",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "staging",
+              "series": 10,
+              "share": 0.333333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_numeric_orders_total",
+      "series": 30,
+      "share": 0.061602,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.002,
+      "labels": [
+        {
+          "name": "order_id",
+          "series": 30,
+          "distinct_values": 30,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4.9069,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "13186",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "1516516",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "1765078",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "240096569",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "26129",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "289137465",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "31010290",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "33420",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "348571",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "349612",
+              "series": 1,
+              "share": 0.033333
+            }
+          ]
+        },
+        {
+          "name": "env",
+          "series": 30,
+          "distinct_values": 3,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 1.585,
+          "entropy_score": 0.323,
+          "top_values": [
+            {
+              "value": "dev",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "prod",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "staging",
+              "series": 10,
+              "share": 0.333333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_path_requests_total",
+      "series": 30,
+      "share": 0.061602,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.002,
+      "labels": [
+        {
+          "name": "path",
+          "series": 30,
+          "distinct_values": 30,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4.9069,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "/api/users/11542076/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/15473427/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/1606724/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/1661707/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/16906521/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/1920442/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/20245/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/250704/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/31565669/orders",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "/api/users/31588261/orders",
+              "series": 1,
+              "share": 0.033333
+            }
+          ]
+        },
+        {
+          "name": "env",
+          "series": 30,
+          "distinct_values": 3,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 1.585,
+          "entropy_score": 0.323,
+          "top_values": [
+            {
+              "value": "dev",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "prod",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "staging",
+              "series": 10,
+              "share": 0.333333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_pod_restarts_total",
+      "series": 30,
+      "share": 0.061602,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.002,
+      "labels": [
+        {
+          "name": "pod",
+          "series": 30,
+          "distinct_values": 30,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4.9069,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "checkout-26c87zpgk-zr9ff",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "checkout-6gjqj8m2g-m4l7k",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "checkout-8lng6cx9n-t5zrh",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "checkout-dtsb6cp7q-cj2mz",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "checkout-t2mlt7rpr-rtqkk",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "frontend-86ps9tbvv-pxstx",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "frontend-989r8dpdd-vcslr",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "frontend-c4dlpdf5s-g9k6x",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "frontend-sjbltx5mn-pv7hf",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "frontend-wvzwflrzq-mmd48",
+              "series": 1,
+              "share": 0.033333
+            }
+          ]
+        },
+        {
+          "name": "env",
+          "series": 30,
+          "distinct_values": 3,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 1.585,
+          "entropy_score": 0.323,
+          "top_values": [
+            {
+              "value": "dev",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "prod",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "staging",
+              "series": 10,
+              "share": 0.333333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_timestamp_events_total",
+      "series": 30,
+      "share": 0.061602,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.002,
+      "labels": [
+        {
+          "name": "started_at",
+          "series": 30,
+          "distinct_values": 30,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4.9069,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "2020-01-30T20:43:07Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2021-01-18T16:33:22Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2021-04-07T01:26:50Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2021-08-19T12:18:46Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2021-08-27T21:58:35Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2021-11-15T18:26:16Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2022-02-18T00:14:09Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2023-02-23T11:09:47Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2023-03-26T05:16:21Z",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2023-04-15T15:17:19Z",
+              "series": 1,
+              "share": 0.033333
+            }
+          ]
+        },
+        {
+          "name": "env",
+          "series": 30,
+          "distinct_values": 3,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 1.585,
+          "entropy_score": 0.323,
+          "top_values": [
+            {
+              "value": "dev",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "prod",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "staging",
+              "series": 10,
+              "share": 0.333333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_uuid_requests_total",
+      "series": 30,
+      "share": 0.061602,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.002,
+      "labels": [
+        {
+          "name": "request_id",
+          "series": 30,
+          "distinct_values": 30,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 4.9069,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "01737567-9d6b-49ea-9bd3-24dc0cc2cafe",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "081d4f9a-327f-4cf1-a05d-4a3b9927404c",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "18c99379-ecb4-4bd0-8655-f7e70ae1ebb0",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "1c234b16-abbb-497e-9d0e-7d77b8d6c5b2",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "21925306-6b23-43ec-bfeb-99ddd3b0b17d",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "258409f2-d126-4250-8e24-cbf8bad5bacb",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2956d5f8-a3da-4bb8-9a34-abdd232462d0",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "2bef45dd-27ed-4036-92a9-c3d9ad9d7d14",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "36e5529c-9ac2-4536-922a-56aa9dcba93c",
+              "series": 1,
+              "share": 0.033333
+            },
+            {
+              "value": "3b36fb02-9f21-4262-87f5-63918e0caacf",
+              "series": 1,
+              "share": 0.033333
+            }
+          ]
+        },
+        {
+          "name": "env",
+          "series": 30,
+          "distinct_values": 3,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 1.585,
+          "entropy_score": 0.323,
+          "top_values": [
+            {
+              "value": "dev",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "prod",
+              "series": 10,
+              "share": 0.333333
+            },
+            {
+              "value": "staging",
+              "series": 10,
+              "share": 0.333333
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_queue_depth",
+      "series": 8,
+      "share": 0.016427,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.0005,
+      "labels": [
+        {
+          "name": "queue",
+          "series": 8,
+          "distinct_values": 8,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 3,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "billing",
+              "series": 1,
+              "share": 0.125
+            },
+            {
+              "value": "emails",
+              "series": 1,
+              "share": 0.125
+            },
+            {
+              "value": "exports",
+              "series": 1,
+              "share": 0.125
+            },
+            {
+              "value": "imports",
+              "series": 1,
+              "share": 0.125
+            },
+            {
+              "value": "invoices",
+              "series": 1,
+              "share": 0.125
+            },
+            {
+              "value": "notifications",
+              "series": 1,
+              "share": 0.125
+            },
+            {
+              "value": "reports",
+              "series": 1,
+              "share": 0.125
+            },
+            {
+              "value": "webhooks",
+              "series": 1,
+              "share": 0.125
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_request_duration_seconds_count",
+      "series": 6,
+      "share": 0.01232,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.0004,
+      "labels": [
+        {
+          "name": "handler",
+          "series": 6,
+          "distinct_values": 6,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 2.585,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "/api/v1/orders",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/products",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/search",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/users",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/healthz",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/metrics",
+              "series": 1,
+              "share": 0.166667
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_request_duration_seconds_sum",
+      "series": 6,
+      "share": 0.01232,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.0004,
+      "labels": [
+        {
+          "name": "handler",
+          "series": 6,
+          "distinct_values": 6,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 2.585,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "/api/v1/orders",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/products",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/search",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/api/v1/users",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/healthz",
+              "series": 1,
+              "share": 0.166667
+            },
+            {
+              "value": "/metrics",
+              "series": 1,
+              "share": 0.166667
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "fixture_build_info",
+      "series": 1,
+      "share": 0.002053,
+      "complete": true,
+      "estimated_monthly_cost_usd": 0.0001,
+      "labels": [
+        {
+          "name": "goversion",
+          "series": 1,
+          "distinct_values": 1,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 0,
+          "entropy_score": 0,
+          "top_values": [
+            {
+              "value": "go1.26.7",
+              "series": 1,
+              "share": 1
+            }
+          ]
+        },
+        {
+          "name": "version",
+          "series": 1,
+          "distinct_values": 1,
+          "distinct_values_exact": true,
+          "distribution_exact": true,
+          "entropy_bits": 0,
+          "entropy_score": 0,
+          "top_values": [
+            {
+              "value": "1.4.2",
+              "series": 1,
+              "share": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "metric": "fixture_uuid_requests_total",
+      "label": "request_id",
+      "name": "uuid",
+      "confidence": 0.91,
+      "match_ratio": 1,
+      "distinct_values": 30,
+      "examples": [
+        "01737567-9d6b-49ea-9bd3-24dc0cc2cafe",
+        "081d4f9a-327f-4cf1-a05d-4a3b9927404c",
+        "18c99379-ecb4-4bd0-8655-f7e70ae1ebb0"
+      ],
+      "reason": "100% of 30 sampled values look like UUIDs",
+      "suggested_fix": {
+        "action": "drop-label",
+        "recommendation": "Remove the label in the instrumentation: identifiers belong in logs, traces or exemplars, not in metric labels.",
+        "options": [
+          {
+            "kind": "drop-label",
+            "title": "Drop the label at scrape time",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_uuid_requests_total",
+                "target_label": "request_id",
+                "replacement": ""
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_uuid_requests_total",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "metric": "fixture_pod_restarts_total",
+      "label": "pod",
+      "name": "pod-suffix",
+      "confidence": 0.86,
+      "match_ratio": 1,
+      "distinct_values": 30,
+      "examples": [
+        "checkout-26c87zpgk-zr9ff",
+        "checkout-6gjqj8m2g-m4l7k",
+        "checkout-8lng6cx9n-t5zrh"
+      ],
+      "reason": "100% of 30 sampled values look like Kubernetes pod names with generated suffixes",
+      "suggested_fix": {
+        "action": "drop-label",
+        "recommendation": "Aggregate the label away with a recording rule for long-term use; keep it only where per-pod resolution is needed.",
+        "options": [
+          {
+            "kind": "drop-label",
+            "title": "Drop the label at scrape time",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_pod_restarts_total",
+                "target_label": "pod",
+                "replacement": ""
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_pod_restarts_total",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "metric": "fixture_timestamp_events_total",
+      "label": "started_at",
+      "name": "timestamp",
+      "confidence": 0.86,
+      "match_ratio": 1,
+      "distinct_values": 30,
+      "examples": [
+        "2020-01-30T20:43:07Z",
+        "2021-01-18T16:33:22Z",
+        "2021-04-07T01:26:50Z"
+      ],
+      "reason": "100% of 30 sampled values look like timestamps",
+      "suggested_fix": {
+        "action": "drop-label",
+        "recommendation": "Remove the label in the instrumentation; if the time matters, expose it as the value of a gauge.",
+        "options": [
+          {
+            "kind": "drop-label",
+            "title": "Drop the label at scrape time",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_timestamp_events_total",
+                "target_label": "started_at",
+                "replacement": ""
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_timestamp_events_total",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "metric": "fixture_hex_spans_total",
+      "label": "trace_id",
+      "name": "hex-id",
+      "confidence": 0.81,
+      "match_ratio": 1,
+      "distinct_values": 30,
+      "examples": [
+        "0304f5a4822fcb6946e4fd7bb3a6e97a",
+        "0f14e13e03ae3c1156d5875f226f9c6c",
+        "236cab1ef7a7843bea3095a8b61abef0"
+      ],
+      "reason": "100% of 30 sampled values look like hexadecimal IDs",
+      "suggested_fix": {
+        "action": "drop-label",
+        "recommendation": "Remove the label in the instrumentation: identifiers belong in logs, traces or exemplars, not in metric labels.",
+        "options": [
+          {
+            "kind": "drop-label",
+            "title": "Drop the label at scrape time",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_hex_spans_total",
+                "target_label": "trace_id",
+                "replacement": ""
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_hex_spans_total",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "metric": "fixture_ip_connections",
+      "label": "client_ip",
+      "name": "ip-address",
+      "confidence": 0.81,
+      "match_ratio": 1,
+      "distinct_values": 30,
+      "examples": [
+        "10.126.127.105",
+        "102.167.53.70",
+        "112.0.67.144"
+      ],
+      "reason": "100% of 30 sampled values look like IP addresses",
+      "suggested_fix": {
+        "action": "drop-label",
+        "recommendation": "Remove the label in the instrumentation or replace it with a bounded dimension such as zone, subnet or service.",
+        "options": [
+          {
+            "kind": "drop-label",
+            "title": "Drop the label at scrape time",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_ip_connections",
+                "target_label": "client_ip",
+                "replacement": ""
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_ip_connections",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "metric": "fixture_path_requests_total",
+      "label": "path",
+      "name": "path-with-id",
+      "confidence": 0.81,
+      "match_ratio": 1,
+      "distinct_values": 30,
+      "examples": [
+        "/api/users/11542076/orders",
+        "/api/users/15473427/orders",
+        "/api/users/1606724/orders"
+      ],
+      "reason": "100% of 30 sampled values look like paths containing IDs",
+      "suggested_fix": {
+        "action": "normalize-label",
+        "recommendation": "Label with the route template (for example /users/:id) instead of the raw request path.",
+        "options": [
+          {
+            "kind": "normalize-label",
+            "title": "Replace the last ID segment of the label value with :id at scrape time, which also drops a query string or fragment; repeat the rule once per additional ID segment",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__",
+                  "path"
+                ],
+                "regex": "fixture_path_requests_total;([^?#]*)/(?:[0-9]{2,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{8,})(/[^?#]*)?(?:[?#].*)?",
+                "target_label": "path",
+                "replacement": "${1}/:id${2}"
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_path_requests_total",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "metric": "fixture_numeric_orders_total",
+      "label": "order_id",
+      "name": "numeric-id",
+      "confidence": 0.72,
+      "match_ratio": 1,
+      "distinct_values": 30,
+      "examples": [
+        "13186",
+        "1516516",
+        "1765078"
+      ],
+      "reason": "100% of 30 sampled values look like numeric IDs",
+      "suggested_fix": {
+        "action": "drop-label",
+        "recommendation": "Remove the label in the instrumentation: identifiers belong in logs, traces or exemplars, not in metric labels.",
+        "options": [
+          {
+            "kind": "drop-label",
+            "title": "Drop the label at scrape time",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_numeric_orders_total",
+                "target_label": "order_id",
+                "replacement": ""
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "fixture_numeric_orders_total",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "warnings": []
+}
