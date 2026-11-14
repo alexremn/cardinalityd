@@ -17,9 +17,11 @@ LDFLAGS := -s -w \
 GOOS   ?= $(shell uname -s | tr '[:upper:]' '[:lower:]')
 GOARCH ?= $(shell uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
 
-# Narrow a run: make test PKG=./internal/analyze/... RUN=TestEntropy
+# Narrow a run: make check PKG=./internal/analyze/... FMT_PATH=internal/analyze
+#               make test PKG=./internal/analyze/... RUN=TestEntropy
 PKG ?= ./...
 RUN ?=
+FMT_PATH ?= .
 FUZZTIME ?= 20s
 COVER_MIN ?= 80
 
@@ -50,16 +52,16 @@ cover:
 		"/^total:/ { sub(\"%\", \"\", \$$3); printf \"coverage: %s%% (floor %s%%)\n\", \$$3, min; exit (\$$3 + 0 < min + 0) }"'
 
 vet:
-	$(GO_RUN) go vet ./...
+	$(GO_RUN) go vet $(PKG)
 
 fmt:
-	$(GO_RUN) gofmt -w .
+	$(GO_RUN) gofmt -w $(FMT_PATH)
 
 fmt-check:
-	$(GO_RUN) sh -c 'out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi'
+	$(GO_RUN) sh -c 'out=$$(gofmt -l $(FMT_PATH)); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi'
 
 lint:
-	$(LINT_RUN) golangci-lint run
+	$(LINT_RUN) golangci-lint run $(PKG)
 
 # The gate for every commit.
 check: fmt-check vet lint test
