@@ -53,7 +53,7 @@ func WriteAnalyze(w io.Writer, r Report, rows int) error {
 // shortened view is never mistaken for the whole report.
 func writeHidden(w io.Writer, hidden int) {
 	if hidden > 0 {
-		fmt.Fprintf(w, "\n… %d more metrics not shown; the findings below cover them too\n", hidden)
+		fmt.Fprintf(w, "\n… %s not shown; the findings below cover them too\n", output.Plural(uint64(hidden), "more metric"))
 	}
 }
 
@@ -114,9 +114,9 @@ func writeHeader(w io.Writer, r Report) {
 		backend = " (" + strings.TrimSpace(r.Source.Backend+" "+r.Source.BackendVersion) + ")"
 	}
 	fmt.Fprintf(w, "Source:   %s %s%s\n", name(r.Source.Type), name(r.Source.Target), name(backend))
-	fmt.Fprintf(w, "Series:   %s total, %s analyzed in %s metrics\n",
+	fmt.Fprintf(w, "Series:   %s total, %s analyzed in %s\n",
 		output.Count(r.Summary.TotalSeries), output.Count(r.Summary.AnalyzedSeries),
-		output.Count(uint64(len(r.Metrics))))
+		output.Plural(uint64(len(r.Metrics)), "metric"))
 	fmt.Fprintf(w, "Cost:     %s/month estimated for the analyzed series (%s, price data of %s)\n",
 		output.USD(r.Summary.EstimatedMonthlyCostUSD), name(r.Pricing.Provider), name(r.Pricing.DataUpdated))
 	fmt.Fprintf(w, "Findings: %d\n", len(r.Findings))

@@ -289,3 +289,15 @@ func FuzzWriteJSON(f *testing.F) {
 		}
 	})
 }
+
+func TestPlural(t *testing.T) {
+	tests := []struct {
+		n    uint64
+		want string
+	}{{0, "0 metrics"}, {1, "1 metric"}, {2, "2 metrics"}, {1234, "1,234 metrics"}}
+	for _, tt := range tests {
+		if got := Plural(tt.n, "metric"); got != tt.want {
+			t.Errorf("Plural(%d) = %q, want %q", tt.n, got, tt.want)
+		}
+	}
+}

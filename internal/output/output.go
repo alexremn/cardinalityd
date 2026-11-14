@@ -60,6 +60,15 @@ func Truncate(s string, maxRunes int) string {
 	return s
 }
 
+// Plural formats a count with its noun: 1 → "1 metric", 1234 → "1,234 metrics".
+// The plural is the singular plus "s".
+func Plural(n uint64, singular string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return Count(n) + " " + singular + "s"
+}
+
 // Count formats n with thousands separators: 1234567 → "1,234,567".
 func Count(n uint64) string { return group(strconv.FormatUint(n, 10)) }
 

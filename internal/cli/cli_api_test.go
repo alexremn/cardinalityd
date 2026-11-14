@@ -192,7 +192,7 @@ func TestOwnershipWarnings(t *testing.T) {
 	joined := strings.Join(r.Warnings, "\n")
 	for _, want := range []string{
 		`ownership rules refer to label "namespase", which none of the analysed metrics has`,
-		"ownership covers only the series that were fetched for 1 incomplete metrics",
+		"ownership covers only the series that were fetched for 1 incomplete metric,",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("warnings %q lack %q", r.Warnings, want)

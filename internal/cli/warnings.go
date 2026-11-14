@@ -9,6 +9,7 @@ import (
 	"github.com/alexremn/cardinalityd/internal/analyze"
 	"github.com/alexremn/cardinalityd/internal/attribution"
 	"github.com/alexremn/cardinalityd/internal/config"
+	"github.com/alexremn/cardinalityd/internal/output"
 	"github.com/alexremn/cardinalityd/internal/source"
 	"github.com/alexremn/cardinalityd/internal/source/promapi"
 )
@@ -108,7 +109,7 @@ func ownershipWarnings(rules *attribution.Rules, snapshot analyze.Snapshot) []st
 		return nil
 	}
 	var out []string
-	summarized, partial := 0, 0
+	var summarized, partial uint64
 	labels := map[string]struct{}{metricNameLabel: {}}
 	for i := range snapshot.Metrics {
 		m := &snapshot.Metrics[i]
@@ -124,13 +125,13 @@ func ownershipWarnings(rules *attribution.Rules, snapshot analyze.Snapshot) []st
 	}
 	if summarized > 0 {
 		out = append(out, fmt.Sprintf(
-			"ownership rules were not applied to %d metrics: this backend aggregates server-side and does not expose their series",
-			summarized))
+			"ownership rules were not applied to %s: this backend aggregates server-side and does not expose their series",
+			output.Plural(summarized, "metric")))
 	}
 	if partial > 0 {
 		out = append(out, fmt.Sprintf(
-			"ownership covers only the series that were fetched for %d incomplete metrics, so owner shares do not add up to 100%%",
-			partial))
+			"ownership covers only the series that were fetched for %s, so owner shares do not add up to 100%%",
+			output.Plural(partial, "incomplete metric")))
 	}
 	// A rule on a label that no metric has can never match: usually a typo.
 	for _, key := range rules.Keys() {

@@ -434,7 +434,7 @@ func TestWriteTop_LimitsRows(t *testing.T) {
 	if strings.Contains(out, "app_truncated") {
 		t.Error("the third metric must not be ranked with rows=2")
 	}
-	if !strings.Contains(out, "… 1 more metrics not shown") {
+	if !strings.Contains(out, "… 1 more metric not shown") {
 		t.Errorf("missing the hidden-rows note:\n%s", out)
 	}
 }
