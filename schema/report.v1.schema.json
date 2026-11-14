@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/alexremn/cardinalityd/schema/report.v1.schema.json",
+  "title": "cardinalityd report",
+  "description": "Output of `cardinalityd analyze --format json` and `cardinalityd top --format json`. This schema lists exactly what the tool emits. Fields may be added without changing schema_version; consumers must ignore fields they do not know. Removing, renaming or retyping a field changes schema_version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "tool", "generated_at", "source", "pricing", "summary", "metrics", "findings", "warnings"],
+  "properties": {
+    "schema_version": {"const": "1"},
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"const": "cardinalityd"},
+        "version": {"type": "string"}
+      }
+    },
+    "generated_at": {"type": "string", "format": "date-time", "description": "RFC 3339, UTC."},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "target"],
+      "properties": {
+        "type": {"enum": ["scrape", "prom-api"]},
+        "target": {"type": "string", "description": "Where the series were read from, without credentials or query string."},
+        "backend": {"type": "string", "description": "Detected implementation, for example prometheus or victoriametrics."},
+        "backend_version": {"type": "string"}
+      }
+    },
+    "pricing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "unit", "currency", "data_version", "data_updated"],
+      "properties": {
+        "provider": {"type": "string"},
+        "unit": {"type": "string", "description": "What the provider bills, for example active series."},
+        "currency": {"type": "string"},
+        "data_version": {"type": "integer", "minimum": 1},
+        "data_updated": {"type": "string", "description": "Date the price data was last checked, YYYY-MM-DD."}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_series", "analyzed_series", "analyzed_metrics", "findings", "estimated_monthly_cost_usd"],
+      "properties": {
+        "total_series": {"$ref": "#/$defs/count", "description": "Every series the source knows about."},
+        "analyzed_series": {"$ref": "#/$defs/count", "description": "Series covered by the metrics array."},
+        "analyzed_metrics": {"$ref": "#/$defs/count"},
+        "findings": {"$ref": "#/$defs/count"},
+        "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimate for the analyzed series."}
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "description": "Ordered by series, highest first, then by name.",
+      "items": {"$ref": "#/$defs/metric"}
+    },
+    "findings": {
+      "type": "array",
+      "description": "Ordered by confidence, then distinct values, both highest first.",
+      "items": {"$ref": "#/$defs/finding"}
+    },
+    "owners": {
+      "type": "array",
+      "description": "Present only when ownership rules were given. Ordered by series, highest first.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["owner", "series", "share", "estimated_monthly_cost_usd"],
+        "properties": {
+          "owner": {"type": "string", "description": "Empty for series no rule matched."},
+          "series": {"$ref": "#/$defs/count"},
+          "share": {"$ref": "#/$defs/ratio", "description": "Part of analyzed_series."},
+          "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost"}
+        }
+      }
+    },
+    "warnings": {"type": "array", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "ratio": {"type": "number", "minimum": 0, "maximum": 1},
+    "cost": {"type": "number", "minimum": 0},
+    "metric": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "series", "share", "complete", "estimated_monthly_cost_usd", "labels"],
+      "properties": {
+        "name": {"type": "string"},
+        "series": {"$ref": "#/$defs/count"},
+        "share": {"$ref": "#/$defs/ratio", "description": "Part of summary.total_series."},
+        "complete": {"type": "boolean", "description": "False when the backend truncated the metric's series; the label statistics then describe a subset."},
+        "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost"},
+        "labels": {
+          "type": "array",
+          "description": "Ordered by distinct_values, highest first, then by name.",
+          "items": {"$ref": "#/$defs/label"}
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["owner", "series"],
+            "properties": {
+              "owner": {"type": "string"},
+              "series": {"$ref": "#/$defs/count"}
+            }
+          }
+        }
+      }
+    },
+    "label": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "series", "distinct_values", "exact", "entropy_bits", "entropy_score", "top_values"],
+      "properties": {
+        "name": {"type": "string"},
+        "series": {"$ref": "#/$defs/count", "description": "Series of the metric that carry the label."},
+        "distinct_values": {"$ref": "#/$defs/count"},
+        "exact": {"type": "boolean", "description": "False when distinct_values, top_values or the entropy are estimates."},
+        "entropy_bits": {"type": "number", "minimum": 0, "description": "Shannon entropy of the label's value distribution."},
+        "entropy_score": {"$ref": "#/$defs/ratio", "description": "entropy_bits normalised to [0,1]; 1 means one value per series."},
+        "top_values": {
+          "type": "array",
+          "description": "Ordered by series, highest first, then by value.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["value", "series", "share"],
+            "properties": {
+              "value": {"type": "string"},
+              "series": {"$ref": "#/$defs/count"},
+              "share": {"$ref": "#/$defs/ratio", "description": "Part of the series that carry the label."}
+            }
+          }
+        }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["metric", "label", "name", "confidence", "match_ratio", "distinct_values", "examples", "reason", "suggested_fix"],
+      "properties": {
+        "metric": {"type": "string"},
+        "label": {"type": "string"},
+        "name": {"enum": ["uuid", "hex-id", "numeric-id", "timestamp", "ip-address", "pod-suffix", "path-with-id"]},
+        "confidence": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1},
+        "match_ratio": {"$ref": "#/$defs/ratio", "description": "Part of the sampled values that matched."},
+        "distinct_values": {"$ref": "#/$defs/count"},
+        "examples": {"type": "array", "items": {"type": "string"}},
+        "reason": {"type": "string"},
+        "suggested_fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["action", "recommendation", "options"],
+          "properties": {
+            "action": {"enum": ["drop-label", "normalize-label"]},
+            "recommendation": {"type": "string", "description": "The fix at the source: change the instrumentation."},
+            "options": {
+              "type": "array",
+              "description": "Scrape-time alternatives, preferred first.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "title", "caveat", "metric_relabel_configs"],
+                "properties": {
+                  "kind": {"enum": ["drop-label", "normalize-label", "drop-metric"]},
+                  "title": {"type": "string"},
+                  "caveat": {"type": "string"},
+                  "metric_relabel_configs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["source_labels", "regex"],
+                      "properties": {
+                        "source_labels": {"type": "array", "items": {"type": "string"}},
+                        "regex": {"type": "string"},
+                        "target_label": {"type": "string"},
+                        "replacement": {"type": "string"},
+                        "action": {"type": "string"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

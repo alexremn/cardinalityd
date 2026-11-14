@@ -1,0 +1,208 @@
+{
+  "schema_version": "1",
+  "tool": {
+    "name": "cardinalityd",
+    "version": "v1.2.3"
+  },
+  "generated_at": "2026-11-14T08:30:00Z",
+  "source": {
+    "type": "prom-api",
+    "target": "http://prometheus.example:9090",
+    "backend": "prometheus",
+    "backend_version": "3.16.0"
+  },
+  "pricing": {
+    "provider": "test-provider",
+    "unit": "active series",
+    "currency": "USD",
+    "data_version": 1,
+    "data_updated": "2026-11-14"
+  },
+  "summary": {
+    "total_series": 2000,
+    "analyzed_series": 1160,
+    "analyzed_metrics": 3,
+    "findings": 1,
+    "estimated_monthly_cost_usd": 11.6
+  },
+  "metrics": [
+    {
+      "name": "app_requests_total",
+      "series": 1000,
+      "share": 0.5,
+      "complete": true,
+      "estimated_monthly_cost_usd": 10,
+      "labels": [
+        {
+          "name": "request_id",
+          "series": 1000,
+          "distinct_values": 1000,
+          "exact": true,
+          "entropy_bits": 9.9658,
+          "entropy_score": 1,
+          "top_values": [
+            {
+              "value": "0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11",
+              "series": 1,
+              "share": 0.001
+            },
+            {
+              "value": "3a1f9f42-77c1-4d0b-8a3e-5a7d1c9e2b44",
+              "series": 1,
+              "share": 0.001
+            }
+          ]
+        },
+        {
+          "name": "code",
+          "series": 1000,
+          "distinct_values": 2,
+          "exact": true,
+          "entropy_bits": 0.469,
+          "entropy_score": 0.0471,
+          "top_values": [
+            {
+              "value": "200",
+              "series": 900,
+              "share": 0.9
+            },
+            {
+              "value": "500",
+              "series": 100,
+              "share": 0.1
+            }
+          ]
+        }
+      ],
+      "owners": [
+        {
+          "owner": "payments",
+          "series": 700
+        },
+        {
+          "owner": "",
+          "series": 300
+        }
+      ]
+    },
+    {
+      "name": "app_queue_depth",
+      "series": 120,
+      "share": 0.06,
+      "complete": true,
+      "estimated_monthly_cost_usd": 1.2,
+      "labels": [
+        {
+          "name": "queue",
+          "series": 120,
+          "distinct_values": 250000,
+          "exact": false,
+          "entropy_bits": 1.5,
+          "entropy_score": 0.2171,
+          "top_values": [
+            {
+              "value": "emails",
+              "series": 60,
+              "share": 0.5
+            }
+          ]
+        }
+      ],
+      "owners": [
+        {
+          "owner": "platform",
+          "series": 120
+        }
+      ]
+    },
+    {
+      "name": "app_truncated",
+      "series": 40,
+      "share": 0.02,
+      "complete": false,
+      "estimated_monthly_cost_usd": 0.4,
+      "labels": [],
+      "owners": [
+        {
+          "owner": "payments",
+          "series": 10
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "metric": "app_requests_total",
+      "label": "request_id",
+      "name": "uuid",
+      "confidence": 0.95,
+      "match_ratio": 1,
+      "distinct_values": 1000,
+      "examples": [
+        "0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11",
+        "3a1f9f42-77c1-4d0b-8a3e-5a7d1c9e2b44",
+        "9c2e7d10-5b3f-4e6a-b1d2-7f8a9b0c1d2e"
+      ],
+      "reason": "100% of 4 sampled values look like UUIDs",
+      "suggested_fix": {
+        "action": "drop-label",
+        "recommendation": "Remove the label in the instrumentation: identifiers belong in logs, traces or exemplars, not in metric labels.",
+        "options": [
+          {
+            "kind": "drop-label",
+            "title": "Drop the label at scrape time",
+            "caveat": "Series that differ only by this label merge into one. Prometheus does not aggregate merged samples: within a scrape the first sample wins and the others are rejected as duplicates. Use this only when the remaining labels still identify every series; otherwise aggregate with a recording rule or stream aggregation, or fix the instrumentation.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "app_requests_total",
+                "target_label": "request_id",
+                "replacement": ""
+              }
+            ]
+          },
+          {
+            "kind": "drop-metric",
+            "title": "Drop the whole metric at scrape time",
+            "caveat": "Drops every series of the metric at scrape time. Dashboards, alerts and recording rules that use it stop working.",
+            "metric_relabel_configs": [
+              {
+                "source_labels": [
+                  "__name__"
+                ],
+                "regex": "app_requests_total",
+                "action": "drop"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "owners": [
+    {
+      "owner": "payments",
+      "series": 710,
+      "share": 0.612069,
+      "estimated_monthly_cost_usd": 7.1
+    },
+    {
+      "owner": "",
+      "series": 300,
+      "share": 0.258621,
+      "estimated_monthly_cost_usd": 3
+    },
+    {
+      "owner": "platform",
+      "series": 120,
+      "share": 0.103448,
+      "estimated_monthly_cost_usd": 1.2
+    }
+  ],
+  "warnings": [
+    "metric \"x\": boom",
+    "extra warning"
+  ]
+}

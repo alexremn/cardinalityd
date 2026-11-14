@@ -1,0 +1,26 @@
+Source:   prom-api http://prometheus.example:9090 (prometheus 3.16.0)
+Series:   2,000 total, 1,160 analyzed in 3 metrics
+Cost:     $11.60/month estimated for the analyzed series (test-provider, price data of 2026-11-14)
+Findings: 1
+
+RANK  METRIC              SERIES  SHARE  COST/MONTH  WORST LABEL         FINDINGS
+   1  app_requests_total   1,000  50.0%      $10.00  request_id (1,000)         1
+   2  app_queue_depth        120   6.0%       $1.20  queue (~250,000)           0
+   3  app_truncated          40*   2.0%       $0.40  -                          0
+* incomplete: the backend truncated this metric, its label statistics cover a subset
+
+BY OWNER
+OWNER      SERIES  SHARE  COST/MONTH
+payments      710  61.2%       $7.10
+(unowned)     300  25.9%       $3.00
+platform      120  10.3%       $1.20
+
+FINDINGS
+METRIC              LABEL       FINDING  CONFIDENCE  DISTINCT  EXAMPLE                               FIX
+app_requests_total  request_id  uuid          95.0%     1,000  0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11  drop-label
+
+Run `cardinalityd fix <metric>` with the same source flags for relabel configuration.
+
+WARNINGS
+- metric "x": boom
+- extra warning

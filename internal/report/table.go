@@ -1,0 +1,227 @@
+package report
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+
+	"github.com/alexremn/cardinalityd/internal/output"
+)
+
+const (
+	// maxNameWidth keeps one hostile or very long name from wrecking a table.
+	maxNameWidth = 60
+	// topValuesShown is how many top values fit on a table row; JSON has all.
+	topValuesShown = 3
+	maxValueWidth  = 24
+	unownedLabel   = "(unowned)"
+)
+
+// WriteAnalyze renders the per-metric, per-label view.
+func WriteAnalyze(w io.Writer, r Report) error {
+	bw := bufio.NewWriter(w)
+	writeHeader(bw, r)
+	for i := range r.Metrics {
+		m := &r.Metrics[i]
+		fmt.Fprintf(bw, "\n#%d %s  %s series (%s)  %s/month%s\n",
+			i+1, name(m.Name), output.Count(m.Series), output.Percent(m.Share),
+			output.USD(m.EstimatedMonthlyCostUSD), incompleteNote(m))
+		if len(m.Labels) == 0 {
+			fmt.Fprintln(bw, "(no labels)")
+			continue
+		}
+		if err := labelTable(m).Write(bw); err != nil {
+			return err
+		}
+	}
+	if err := writeFooter(bw, r); err != nil {
+		return err
+	}
+	return bw.Flush()
+}
+
+// WriteTop renders the one-line-per-metric ranking. rows limits the ranking;
+// zero shows every metric in the report.
+func WriteTop(w io.Writer, r Report, rows int) error {
+	bw := bufio.NewWriter(w)
+	writeHeader(bw, r)
+	fmt.Fprintln(bw)
+
+	findings := map[string]int{}
+	for i := range r.Findings {
+		findings[r.Findings[i].Metric]++
+	}
+	t := output.NewTable(
+		output.Column{Header: "RANK", Align: output.Right},
+		output.Column{Header: "METRIC", MaxWidth: maxNameWidth},
+		output.Column{Header: "SERIES", Align: output.Right},
+		output.Column{Header: "SHARE", Align: output.Right},
+		output.Column{Header: "COST/MONTH", Align: output.Right},
+		output.Column{Header: "WORST LABEL", MaxWidth: maxNameWidth},
+		output.Column{Header: "FINDINGS", Align: output.Right},
+	)
+	shown := r.Metrics
+	if rows > 0 && len(shown) > rows {
+		shown = shown[:rows]
+	}
+	incomplete := false
+	for i := range shown {
+		m := &shown[i]
+		series := output.Count(m.Series)
+		if !m.Complete {
+			series += "*"
+			incomplete = true
+		}
+		t.Row(strconv.Itoa(i+1), m.Name, series, output.Percent(m.Share),
+			output.USD(m.EstimatedMonthlyCostUSD), worstLabel(m), strconv.Itoa(findings[m.Name]))
+	}
+	if err := t.Write(bw); err != nil {
+		return err
+	}
+	if hidden := len(r.Metrics) - len(shown); hidden > 0 {
+		fmt.Fprintf(bw, "… %d more metrics not shown\n", hidden)
+	}
+	if incomplete {
+		fmt.Fprintln(bw, "* incomplete: the backend truncated this metric, its label statistics cover a subset")
+	}
+	if err := writeOwners(bw, r); err != nil {
+		return err
+	}
+	if err := writeFooter(bw, r); err != nil {
+		return err
+	}
+	return bw.Flush()
+}
+
+func writeHeader(w io.Writer, r Report) {
+	backend := ""
+	if r.Source.Backend != "" {
+		backend = " (" + strings.TrimSpace(r.Source.Backend+" "+r.Source.BackendVersion) + ")"
+	}
+	fmt.Fprintf(w, "Source:   %s %s%s\n", name(r.Source.Type), name(r.Source.Target), name(backend))
+	fmt.Fprintf(w, "Series:   %s total, %s analyzed in %s metrics\n",
+		output.Count(r.Summary.TotalSeries), output.Count(r.Summary.AnalyzedSeries),
+		output.Count(uint64(len(r.Metrics))))
+	fmt.Fprintf(w, "Cost:     %s/month estimated for the analyzed series (%s, price data of %s)\n",
+		output.USD(r.Summary.EstimatedMonthlyCostUSD), name(r.Pricing.Provider), name(r.Pricing.DataUpdated))
+	fmt.Fprintf(w, "Findings: %d\n", len(r.Findings))
+}
+
+func labelTable(m *Metric) *output.Table {
+	t := output.NewTable(
+		output.Column{Header: "LABEL", MaxWidth: maxNameWidth},
+		output.Column{Header: "DISTINCT", Align: output.Right},
+		output.Column{Header: "SERIES", Align: output.Right},
+		output.Column{Header: "ENTROPY", Align: output.Right},
+		output.Column{Header: "TOP VALUES"},
+	)
+	for i := range m.Labels {
+		l := &m.Labels[i]
+		distinct := output.Count(l.DistinctValues)
+		if !l.Exact {
+			distinct = "~" + distinct
+		}
+		t.Row(l.Name, distinct, output.Count(l.Series),
+			strconv.FormatFloat(l.EntropyScore, 'f', 2, 64), topValues(l))
+	}
+	return t
+}
+
+func topValues(l *Label) string {
+	parts := make([]string, 0, topValuesShown+1)
+	for i, v := range l.TopValues {
+		if i == topValuesShown {
+			parts = append(parts, "…")
+			break
+		}
+		// Sanitise before truncating so a replaced control sequence cannot
+		// push the visible text past the limit.
+		value := output.Truncate(output.Sanitize(v.Value), maxValueWidth)
+		parts = append(parts, fmt.Sprintf("%s (%s)", value, output.Count(v.Series)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func worstLabel(m *Metric) string {
+	if len(m.Labels) == 0 {
+		return "-"
+	}
+	// Labels arrive ordered by distinct values, highest first.
+	l := &m.Labels[0]
+	approx := ""
+	if !l.Exact {
+		approx = "~"
+	}
+	return fmt.Sprintf("%s (%s%s)", output.Truncate(output.Sanitize(l.Name), maxNameWidth-16),
+		approx, output.Count(l.DistinctValues))
+}
+
+func incompleteNote(m *Metric) string {
+	if m.Complete {
+		return ""
+	}
+	return "  [incomplete: the backend truncated this metric, its label statistics cover a subset]"
+}
+
+func writeOwners(w io.Writer, r Report) error {
+	if len(r.Owners) == 0 {
+		return nil
+	}
+	fmt.Fprintln(w, "\nBY OWNER")
+	t := output.NewTable(
+		output.Column{Header: "OWNER", MaxWidth: maxNameWidth},
+		output.Column{Header: "SERIES", Align: output.Right},
+		output.Column{Header: "SHARE", Align: output.Right},
+		output.Column{Header: "COST/MONTH", Align: output.Right},
+	)
+	for _, o := range r.Owners {
+		owner := o.Owner
+		if owner == "" {
+			owner = unownedLabel
+		}
+		t.Row(owner, output.Count(o.Series), output.Percent(o.Share), output.USD(o.EstimatedMonthlyCostUSD))
+	}
+	return t.Write(w)
+}
+
+func writeFooter(w io.Writer, r Report) error {
+	if len(r.Findings) > 0 {
+		fmt.Fprintln(w, "\nFINDINGS")
+		t := output.NewTable(
+			output.Column{Header: "METRIC", MaxWidth: maxNameWidth},
+			output.Column{Header: "LABEL", MaxWidth: maxNameWidth},
+			output.Column{Header: "FINDING"},
+			output.Column{Header: "CONFIDENCE", Align: output.Right},
+			output.Column{Header: "DISTINCT", Align: output.Right},
+			output.Column{Header: "EXAMPLE", MaxWidth: 40},
+			output.Column{Header: "FIX"},
+		)
+		for i := range r.Findings {
+			f := &r.Findings[i]
+			example := ""
+			if len(f.Examples) > 0 {
+				example = f.Examples[0]
+			}
+			t.Row(f.Metric, f.Label, f.Name, output.Percent(f.Confidence),
+				output.Count(f.DistinctValues), example, f.SuggestedFix.Action)
+		}
+		if err := t.Write(w); err != nil {
+			return err
+		}
+		fmt.Fprintln(w, "\nRun `cardinalityd fix <metric>` with the same source flags for relabel configuration.")
+	}
+	if len(r.Warnings) > 0 {
+		fmt.Fprintln(w, "\nWARNINGS")
+		for _, warning := range r.Warnings {
+			fmt.Fprintf(w, "- %s\n", output.Sanitize(warning))
+		}
+	}
+	return nil
+}
+
+// name makes an untrusted string safe and short enough for a heading line.
+func name(s string) string {
+	return output.Truncate(output.Sanitize(s), 2*maxNameWidth)
+}

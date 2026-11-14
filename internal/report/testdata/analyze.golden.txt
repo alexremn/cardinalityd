@@ -1,0 +1,26 @@
+Source:   prom-api http://prometheus.example:9090 (prometheus 3.16.0)
+Series:   2,000 total, 1,160 analyzed in 3 metrics
+Cost:     $11.60/month estimated for the analyzed series (test-provider, price data of 2026-11-14)
+Findings: 1
+
+#1 app_requests_total  1,000 series (50.0%)  $10.00/month
+LABEL       DISTINCT  SERIES  ENTROPY  TOP VALUES
+request_id     1,000   1,000     1.00  0b0d3c8e-1f6a-4a52-9d55… (1), 3a1f9f42-77c1-4d0b-8a3e… (1)
+code               2   1,000     0.05  200 (900), 500 (100)
+
+#2 app_queue_depth  120 series (6.0%)  $1.20/month
+LABEL  DISTINCT  SERIES  ENTROPY  TOP VALUES
+queue  ~250,000     120     0.22  emails (60)
+
+#3 app_truncated  40 series (2.0%)  $0.40/month  [incomplete: the backend truncated this metric, its label statistics cover a subset]
+(no labels)
+
+FINDINGS
+METRIC              LABEL       FINDING  CONFIDENCE  DISTINCT  EXAMPLE                               FIX
+app_requests_total  request_id  uuid          95.0%     1,000  0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11  drop-label
+
+Run `cardinalityd fix <metric>` with the same source flags for relabel configuration.
+
+WARNINGS
+- metric "x": boom
+- extra warning
