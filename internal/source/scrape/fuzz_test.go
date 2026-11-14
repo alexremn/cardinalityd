@@ -82,11 +82,13 @@ func FuzzStream(f *testing.F) {
 			if sink.aggregates != 0 {
 				t.Fatalf("%s: EndMetric/Summary called", contentType)
 			}
-			// A known content type never falls back, so the only warning
-			// left is the one for repeated series.
+			// A known content type never falls back, so the only warnings
+			// left are those for repeated series, no series and too many
+			// declared families.
 			if err == nil {
 				for _, warning := range stats.Warnings {
-					if !strings.Contains(warning, "duplicate series ignored") && warning != "the exposition contains no series" {
+					if !strings.Contains(warning, "duplicate series ignored") && warning != "the exposition contains no series" &&
+						!strings.Contains(warning, "metric families; the types of the rest are unknown") {
 						t.Fatalf("%s: unexpected warning for a known content type: %q", contentType, warning)
 					}
 				}

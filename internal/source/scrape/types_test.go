@@ -2,8 +2,14 @@ package scrape
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/prometheus/common/model"
 
 	"github.com/alexremn/cardinalityd/internal/source"
 )
@@ -73,6 +79,72 @@ func TestStream_MetricTypes(t *testing.T) {
 			}
 			if !maps.Equal(stats.MetricTypes, tt.want) || (tt.want == nil) != (stats.MetricTypes == nil) {
 				t.Errorf("types\n got: %v\nwant: %v", stats.MetricTypes, tt.want)
+			}
+		})
+	}
+}
+
+func TestTypeIndex_CapsTheDeclaredFamilies(t *testing.T) {
+	// Arrange
+	x := newTypeIndex()
+	for i := range maxFamilies {
+		x.declare([]byte("f"+strconv.Itoa(i)), model.MetricTypeGauge)
+	}
+	if x.overflow {
+		t.Fatalf("overflow after exactly %d declarations", maxFamilies)
+	}
+
+	// Act
+	x.declare([]byte("f0"), model.MetricTypeCounter)
+	redeclared := !x.overflow
+	x.declare([]byte("one_too_many"), model.MetricTypeCounter)
+
+	// Assert
+	if !redeclared || x.families["f0"] != source.TypeCounter {
+		t.Errorf("redeclaring a known family at the cap: overflow %v, type %q", !redeclared, x.families["f0"])
+	}
+	if _, kept := x.families["one_too_many"]; kept || !x.overflow || len(x.families) != maxFamilies {
+		t.Errorf("past the cap: kept %v, overflow %v, %d families", kept, x.overflow, len(x.families))
+	}
+}
+
+// declarations writes n TYPE lines, f0 to f(n-1), and one sample each of f0
+// and of the last family.
+func declarations(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "# TYPE f%d gauge\n", i)
+	}
+	fmt.Fprintf(&b, "f0 1\nf%d 1\n", n-1)
+	return b.String()
+}
+
+func TestStream_FamilyDeclarationsAreCapped(t *testing.T) {
+	warning := fmt.Sprintf("the exposition declares more than %d metric families; the types of the rest are unknown", maxFamilies)
+	tests := []struct {
+		name      string
+		families  int
+		wantWarn  bool
+		wantTypes map[string]string
+	}{
+		{"at the cap", maxFamilies, false,
+			map[string]string{"f0": source.TypeGauge, "f" + strconv.Itoa(maxFamilies-1): source.TypeGauge}},
+		{"one past the cap", maxFamilies + 1, true, map[string]string{"f0": source.TypeGauge}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Act
+			_, stats, err := streamStdin(t, declarations(tt.families))
+
+			// Assert
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Contains(stats.Warnings, warning); got != tt.wantWarn || len(stats.Warnings) != len(slices.Compact(stats.Warnings)) {
+				t.Errorf("warnings = %q; want the cap warning once: %v", stats.Warnings, tt.wantWarn)
+			}
+			if !maps.Equal(stats.MetricTypes, tt.wantTypes) {
+				t.Errorf("types = %v, want %v", stats.MetricTypes, tt.wantTypes)
 			}
 		})
 	}

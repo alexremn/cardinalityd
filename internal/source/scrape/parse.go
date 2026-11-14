@@ -62,6 +62,10 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 			if stats.TotalSeries == 0 {
 				stats.Warnings = append(stats.Warnings, "the exposition contains no series")
 			}
+			if types.overflow {
+				stats.Warnings = append(stats.Warnings, fmt.Sprintf(
+					"the exposition declares more than %d metric families; the types of the rest are unknown", maxFamilies))
+			}
 			stats.MetricTypes = types.resolve()
 			return stats, nil
 		}
