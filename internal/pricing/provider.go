@@ -74,6 +74,10 @@ func newRate(name string, p *providerDoc) (rate, error) {
 	if !(usd <= maxUSDPerUnit) {
 		return rate{}, fmt.Errorf("provider %q: the %s settings give a cost per unit out of range", name, p.Model)
 	}
+	// A price left out reads as zero and would report every cost as $0.00.
+	if usd == 0 {
+		return rate{}, fmt.Errorf("provider %q: the %s settings give a cost per unit of zero; set its prices", name, p.Model)
+	}
 	return rate{name: name, unit: p.Unit, usdPerUnit: usd}, nil
 }
 
