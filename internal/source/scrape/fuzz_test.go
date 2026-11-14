@@ -3,6 +3,7 @@ package scrape
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/alexremn/cardinalityd/internal/source"
@@ -27,7 +28,10 @@ func (s *invariantSink) Series(series source.Series) error {
 			s.violation = fmt.Errorf("labels not strictly sorted: %+v", series)
 		}
 	}
-	return s.violation
+	if s.violation != nil {
+		return s.violation
+	}
+	return s.recorder.Series(series)
 }
 
 func FuzzStream(f *testing.F) {
@@ -42,6 +46,7 @@ func FuzzStream(f *testing.F) {
 		"{\"m\",__name__=\"n\"} 1\n",
 		"m{\"\xff\"=\"1\"} 1\n",
 		"bad{ 2\n",
+		"m{a=\"1\"} 1\nm{a=\"1\"} 2\n",
 	} {
 		f.Add([]byte(seed))
 	}
@@ -58,8 +63,24 @@ func FuzzStream(f *testing.F) {
 			if sink.aggregates != 0 {
 				t.Fatalf("%s: EndMetric/Summary called", contentType)
 			}
-			if err == nil && len(stats.Warnings) != 0 {
-				t.Fatalf("%s: warnings for a known content type: %q", contentType, stats.Warnings)
+			// A known content type never falls back, so the only warning
+			// left is the one for repeated series.
+			if err == nil {
+				for _, warning := range stats.Warnings {
+					if !strings.Contains(warning, "duplicate series ignored") {
+						t.Fatalf("%s: unexpected warning for a known content type: %q", contentType, warning)
+					}
+				}
+			}
+			if stats.TotalSeries != uint64(len(sink.series)) {
+				t.Fatalf("%s: TotalSeries = %d, delivered %d", contentType, stats.TotalSeries, len(sink.series))
+			}
+			seen := map[string]bool{}
+			for _, line := range render(sink.series) {
+				if seen[line] {
+					t.Fatalf("%s: series delivered twice: %s", contentType, line)
+				}
+				seen[line] = true
 			}
 		}
 	})
