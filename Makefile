@@ -58,7 +58,7 @@ fmt:
 	$(GO_RUN) gofmt -w $(FMT_PATH)
 
 fmt-check:
-	$(GO_RUN) sh -c 'out=$$(gofmt -l $(FMT_PATH)); if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi'
+	$(GO_RUN) sh -c 'out=$$(gofmt -l $(FMT_PATH)) || exit 1; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi'
 
 lint:
 	$(LINT_RUN) golangci-lint run $(PKG)
@@ -72,7 +72,8 @@ tidy:
 # Short fuzz pass over every fuzz target; go test accepts one target per run.
 fuzz:
 	$(GO_RUN) sh -c 'set -e; for pkg in $$(go list ./...); do \
-		for fn in $$(go test -list "^Fuzz" $$pkg | grep "^Fuzz" || true); do \
+		list=$$(go test -list "^Fuzz" $$pkg); \
+		for fn in $$(echo "$$list" | grep "^Fuzz" || true); do \
 			echo "== $$pkg $$fn"; go test -run "^$$" -fuzz "^$$fn$$" -fuzztime $(FUZZTIME) $$pkg; \
 		done; done'
 

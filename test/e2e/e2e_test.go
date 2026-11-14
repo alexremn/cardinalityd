@@ -210,7 +210,7 @@ func TestPrometheusDefaultRunIsSmall(t *testing.T) {
 func TestPrometheusTruncation(t *testing.T) {
 	scale := envInt(t, "E2E_SCALE")
 	if scale < 20 {
-		t.Skipf("scale %d is too small to truncate", scale)
+		t.Fatalf("E2E_SCALE=%d is too small to exercise truncation; use at least 20", scale)
 	}
 
 	r := analyze(t, "--source", "prom-api", "--target", env(t, "E2E_PROMETHEUS_URL"),
