@@ -74,7 +74,7 @@ func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 	// clean one.
 	missing := missingMetrics(o.metrics, snapshot)
 	if len(missing) > 0 && len(missing) == len(o.metrics) {
-		return report.Report{}, notFoundError(missing)
+		return report.Report{}, nothingAnalyzedError(missing, stats)
 	}
 
 	return report.Build(report.Input{

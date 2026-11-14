@@ -284,3 +284,40 @@ func TestFix_PromAPIQueriesOnlyThatMetric(t *testing.T) {
 		t.Errorf("selector = %s", got)
 	}
 }
+
+func TestAnalyze_FailedNamedMetricIsNotCalledMissing(t *testing.T) {
+	text, _ := fixture(t, 30)
+	backend := newFakeBackend(t, parseExposition(t, text))
+	// Too small to be in the ten metrics the backend lists for a named run,
+	// so its size is unknown and it cannot be kept as an incomplete entry.
+	backend.failSeriesFor = "fixture_queue_depth"
+	server := backend.prometheus()
+	base := []string{"analyze", "--source", "prom-api", "--target", server.URL, "--format", "json", "--metric", "fixture_queue_depth"}
+
+	t.Run("next to a metric that works", func(t *testing.T) {
+		got := runOK(t, "", append(base[:len(base):len(base)], "--metric", "fixture_cpu_seconds_total")...)
+		r := decode(t, got.stdout)
+
+		if len(r.Metrics) != 1 || len(r.Warnings) != 1 {
+			t.Fatalf("metrics = %d, warnings = %q", len(r.Metrics), r.Warnings)
+		}
+		if !strings.Contains(r.Warnings[0], `metric "fixture_queue_depth":`) || !strings.Contains(r.Warnings[0], "timed out") {
+			t.Errorf("warning = %q, want the failure", r.Warnings[0])
+		}
+		if strings.Contains(strings.Join(r.Warnings, " "), "not found") {
+			t.Errorf("a metric that failed must not be reported as not found: %q", r.Warnings)
+		}
+	})
+	t.Run("next to a metric that does not exist", func(t *testing.T) {
+		got := run(t, "", nil, append(base[:len(base):len(base)], "--metric", "no_such_metric")...)
+
+		if got.code != ExitError {
+			t.Fatalf("exit %d, want %d", got.code, ExitError)
+		}
+		for _, want := range []string{"could be analysed", "timed out", `not found at the source: "no_such_metric"`} {
+			if !strings.Contains(got.stderr, want) {
+				t.Errorf("stderr %q lacks %q", got.stderr, want)
+			}
+		}
+	})
+}

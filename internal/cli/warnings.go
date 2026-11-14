@@ -44,7 +44,10 @@ type runFacts struct {
 func (o *options) warnings(f runFacts) []string {
 	var out []string
 	for _, metric := range f.missing {
-		out = append(out, fmt.Sprintf("metric %q was not found at the source", metric))
+		// A metric the source could not fetch is already explained there.
+		if !explainedBySource(metric, f.stats) {
+			out = append(out, fmt.Sprintf("metric %q was not found at the source", metric))
+		}
 	}
 	out = append(out, ownershipWarnings(f.rules, f.snapshot)...)
 	if warning := plaintextCredentialWarning(f.target, f.settings); warning != "" {
@@ -65,17 +68,38 @@ func missingMetrics(requested []string, snapshot analyze.Snapshot) []string {
 	return missing
 }
 
-// notFoundError is returned when nothing that was asked for exists: an empty
-// report would look like a clean one.
-func notFoundError(missing []string) error {
-	if len(missing) == 1 {
-		return fmt.Errorf("metric %q was not found at the source", missing[0])
+// explainedBySource reports whether the source left a warning about the
+// metric, which it does when a request for it failed.
+func explainedBySource(metric string, stats source.Stats) bool {
+	prefix := fmt.Sprintf("metric %q:", metric)
+	return slices.ContainsFunc(stats.Warnings, func(w string) bool { return strings.HasPrefix(w, prefix) })
+}
+
+// nothingAnalyzedError is returned when none of the requested metrics made
+// it into the analysis: an empty report would look like a clean one. It says
+// for each metric whether it does not exist or could not be fetched.
+func nothingAnalyzedError(missing []string, stats source.Stats) error {
+	var absent, failures []string
+	for _, metric := range missing {
+		if !explainedBySource(metric, stats) {
+			absent = append(absent, strconv.Quote(metric))
+		}
 	}
-	quoted := make([]string, len(missing))
-	for i, metric := range missing {
-		quoted[i] = strconv.Quote(metric)
+	for _, w := range stats.Warnings {
+		if strings.HasPrefix(w, "metric ") {
+			failures = append(failures, w)
+		}
 	}
-	return fmt.Errorf("none of the requested metrics were found at the source: %s", strings.Join(quoted, ", "))
+	switch {
+	case len(failures) == 0 && len(absent) == 1:
+		return fmt.Errorf("metric %s was not found at the source", absent[0])
+	case len(failures) == 0:
+		return fmt.Errorf("none of the requested metrics were found at the source: %s", strings.Join(absent, ", "))
+	case len(absent) == 0:
+		return fmt.Errorf("none of the requested metrics could be analysed: %s", strings.Join(failures, "; "))
+	}
+	return fmt.Errorf("none of the requested metrics could be analysed: %s; not found at the source: %s",
+		strings.Join(failures, "; "), strings.Join(absent, ", "))
 }
 
 func (o *options) ineffectiveFlags(f runFacts) []string {

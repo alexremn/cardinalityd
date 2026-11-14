@@ -193,6 +193,12 @@ func TestMistypedTargetsNeverPrintCredentials(t *testing.T) {
 		{"bad port", "scrape", "http://user:SECRET@host:badport/metrics"},
 		{"unclosed IPv6 bracket", "prom-api", "http://user:SECRET@[::1/m"},
 		{"token as user name", "prom-api", "https://SECRET%zz@host"},
+		{"hash in the password", "prom-api", "http://user:SEC#RET-SECRET@host:9090/"},
+		{"slash in the password", "scrape", "http://user:SEC/RET-SECRET@host:9090/metrics"},
+		{"question mark in the password", "prom-api", "http://user:SEC?RET-SECRET@host:9090"},
+		{"digits then slash in the password", "scrape", "http://user:1234/SECRET@host/metrics"},
+		{"token in the query of an unparseable URL", "scrape", "http://host:badport/metrics?token=SECRET"},
+		{"no scheme, slash in the password", "prom-api", "user:SEC/SECRET@host:9090"},
 		{"no scheme, API", "prom-api", "user:SECRET@host:9090"},
 		{"no scheme, scrape", "scrape", "user:SECRET@host:9090/metrics"},
 		{"unsupported scheme", "scrape", "ftp://user:SECRET@host/metrics"},
@@ -205,8 +211,9 @@ func TestMistypedTargetsNeverPrintCredentials(t *testing.T) {
 			if got.code == ExitOK {
 				t.Fatalf("exit 0 for %q", tt.target)
 			}
-			if strings.Contains(got.stderr, "SECRET") || strings.Contains(got.stdout, "SECRET") {
-				t.Errorf("the credential is printed: %q", got.stderr)
+			if strings.Contains(got.stderr, "SECRET") || strings.Contains(got.stdout, "SECRET") ||
+				strings.Contains(got.stderr, "SEC") || strings.Contains(got.stderr, "1234") {
+				t.Errorf("the credential, or part of it, is printed: %q", got.stderr)
 			}
 			if !strings.Contains(got.stderr, "--target") && !strings.Contains(got.stderr, "127.0.0.1") {
 				t.Errorf("stderr %q does not say what was wrong with the target", got.stderr)
@@ -218,14 +225,18 @@ func TestMistypedTargetsNeverPrintCredentials(t *testing.T) {
 func TestRedact(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"http://user:pw@host/metrics", "http://REDACTED@host/metrics"},
-		{"http://user:p%ss@host:9090/a?b=c@d", "http://REDACTED@host:9090/a?b=c@d"},
+		{"http://user:p%ss@host:9090/a", "http://REDACTED@host:9090/a"},
 		{"https://token@host", "https://REDACTED@host"},
 		{"http://a@b@host/x", "http://REDACTED@host/x"},
-		{"http://host/path@with/at", "http://host/path@with/at"},
+		// A password with an unescaped separator: everything up to the last
+		// "@" is taken for user information, whatever the parser would say.
+		{"http://user:pa/ss@host/x", "http://REDACTED@host/x"},
+		{"http://user:pa#ss@host:9090/", "http://REDACTED@host:9090/"},
+		{"http://user:pa?ss@host", "http://REDACTED@host"},
+		{"http://host/path", "http://host/path"},
 		{"user:pw@host:9090", "REDACTED@host:9090"},
-		{"user:pw@host/metrics", "REDACTED@host/metrics"},
+		{"user:pa/ss@host/metrics", "REDACTED@host/metrics"},
 		{"dump@2026.prom", "dump@2026.prom"},
-		{"/var/tmp/a:b@c.prom", "/var/tmp/a:b@c.prom"},
 		{"metrics.prom", "metrics.prom"},
 		{"-", "-"},
 		{"", ""},
@@ -233,6 +244,19 @@ func TestRedact(t *testing.T) {
 	for _, tt := range tests {
 		if got := redact(tt.in); got != tt.want {
 			t.Errorf("redact(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestAtSignOutsideUserInformationIsRefused(t *testing.T) {
+	// It is what a password with an unescaped "/" leaves behind, and the
+	// request would go to the wrong host with the rest of the password in
+	// its path. A literal "@" that is meant can be written %40.
+	for _, target := range []string{"http://127.0.0.1:1/metrics@v2", "http://127.0.0.1:1/metrics?user=a@b"} {
+		got := run(t, "", nil, "analyze", "--source", "scrape", "--target", target)
+
+		if got.code != ExitUsage || !strings.Contains(got.stderr, "%40") {
+			t.Errorf("%s: exit %d, stderr %q", target, got.code, got.stderr)
 		}
 	}
 }
@@ -289,12 +313,15 @@ func TestDisplayTarget(t *testing.T) {
 		{"-", "stdin"},
 		{"metrics.prom", "metrics.prom"},
 		{"/var/tmp/metrics.prom", "/var/tmp/metrics.prom"},
-		{"http://host:9090", "http://host:9090"},
-		{"https://user:pass@host/metrics?token=abc#frag", "https://host/metrics"},
-		{"http://host/select/0/prometheus/", "http://host/select/0/prometheus/"},
-		{"ftp://user:pass@host/x", "ftp://host/x"},
 		{"C:\\metrics\\app.prom", "C:\\metrics\\app.prom"},
+		{"http://host:9090", "http://host:9090"},
+		{"http://host/select/0/prometheus/", "http://host/select/0/prometheus/"},
+		{"https://host/metrics?token=abc#frag", "https://host/metrics"},
+		{"http://host:badport/metrics?token=abc", "http://host:badport/metrics"},
+		{"https://user:pass@host/metrics?token=abc#frag", "https://REDACTED@host/metrics"},
+		{"ftp://user:pass@host/x", "ftp://REDACTED@host/x"},
 		{"http://user:p%ss@host/metrics", "http://REDACTED@host/metrics"},
+		{"http://user:pa#ss@host/metrics?x=1", "http://REDACTED@host/metrics"},
 		{"user:pass@host:9090", "REDACTED@host:9090"},
 	}
 	for _, tt := range tests {

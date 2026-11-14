@@ -87,7 +87,7 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 		f.StringVar(&o.format, "format", formatTable, "output format: table or json")
 		f.IntVar(&o.limit, flagLimit, defaultLimit,
 			"prom-api: analyse the N metrics with the most series, 0 for all the backend lists (at most 10000); "+
-				"scrape: everything is analysed, show the N largest")
+				"scrape: everything is analysed, and top shows the N largest (analyze shows all unless set)")
 		f.StringArrayVar(&o.metrics, "metric", nil, "analyse only this metric (repeatable)")
 	}
 	f.IntVar(&o.topK, "top-k", analyze.DefaultTopK, "top values reported per label")
@@ -104,7 +104,7 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 
 	f.IntVar(&o.concurrency, "concurrency", promapi.DefaultConcurrency, "prom-api: maximum concurrent requests")
 	f.IntVar(&o.maxSeriesPerMetric, "max-series-per-metric", promapi.DefaultMaxSeriesPerMetric,
-		"prom-api: series fetched per metric; larger metrics are reported as incomplete")
+		"prom-api on Prometheus: series fetched per metric; larger metrics are reported as incomplete")
 	f.DurationVar(&o.lookback, "lookback", promapi.DefaultLookback,
 		"prom-api on Prometheus: analyse series active within this window")
 
