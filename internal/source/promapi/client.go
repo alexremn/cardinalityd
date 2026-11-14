@@ -25,8 +25,16 @@ const (
 	errorBodyLimit = 64 << 10
 )
 
-// errTooLarge reports a response bigger than its guard allows.
-var errTooLarge = errors.New("response body too large")
+var (
+	// errTooLarge reports a response bigger than its guard allows.
+	errTooLarge = errors.New("response body too large")
+	// errNoTenant is the plain-text 401 "no org id" of a multi-tenant
+	// backend (Grafana Mimir, Cortex) asked without a tenant.
+	errNoTenant = errors.New(`the backend needs a tenant: pass --header "X-Scope-OrgID: <tenant>"`)
+	// errCardinalityDisabled is Grafana Mimir's plain-text 400 for a tenant
+	// whose cardinality API is off.
+	errCardinalityDisabled = errors.New("cardinality analysis is disabled for the tenant")
+)
 
 // client sends the API calls. It holds no per-request state.
 type client struct {
@@ -77,16 +85,51 @@ type apiEnvelope struct {
 	Error     string `json:"error"`
 }
 
-// statusError describes a non-200 response from its JSON error envelope, or
-// from the status code alone when the body is not one. The reason phrase is
-// not used: it is server-provided text too.
-func statusError(resp *http.Response) error {
-	b, err := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
-	var env apiEnvelope
-	if err == nil && json.Unmarshal(b, &env) == nil && (env.ErrorType != "" || env.Error != "") {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, errorText(&env))
+// httpError is a non-200 response.
+type httpError struct {
+	code   int
+	detail string // from the JSON error envelope, sanitised
+	known  error  // a recognised plain-text answer
+}
+
+func (e *httpError) Error() string {
+	switch {
+	case e.known != nil:
+		return fmt.Sprintf("HTTP %d: %v", e.code, e.known)
+	case e.detail != "":
+		return fmt.Sprintf("HTTP %d: %s", e.code, e.detail)
 	}
-	return fmt.Errorf("HTTP %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+	return fmt.Sprintf("HTTP %d %s", e.code, http.StatusText(e.code))
+}
+
+func (e *httpError) Unwrap() error { return e.known }
+
+// isNotFound reports a 404 response anywhere in err's chain.
+func isNotFound(err error) bool {
+	var he *httpError
+	return errors.As(err, &he) && he.code == http.StatusNotFound
+}
+
+// statusError describes a non-200 response from its JSON error envelope, a
+// recognised plain-text answer, or the status code alone. Plain text is
+// matched, never quoted, and the reason phrase is not used: both are
+// server-provided text.
+func statusError(resp *http.Response) error {
+	e := &httpError{code: resp.StatusCode}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
+	if err != nil {
+		return e
+	}
+	var env apiEnvelope
+	switch body := string(b); {
+	case e.code == http.StatusUnauthorized && strings.Contains(body, "no org id"):
+		e.known = errNoTenant
+	case e.code == http.StatusBadRequest && strings.Contains(body, "cardinality analysis is disabled"):
+		e.known = errCardinalityDisabled
+	case json.Unmarshal(b, &env) == nil && (env.ErrorType != "" || env.Error != ""):
+		e.detail = errorText(&env)
+	}
+	return e
 }
 
 // apiStatusError describes a response whose status member is not "success".
@@ -104,30 +147,56 @@ func errorText(env *apiEnvelope) string {
 	return sanitize(env.ErrorType) + ": " + sanitize(env.Error)
 }
 
+// response is a whole API response.
+type response[T any] struct {
+	apiEnvelope
+	Warnings []string `json:"warnings"`
+	Data     T        `json:"data"`
+}
+
 // getJSON sends a GET request and decodes the data member of its response,
 // read through the small-body guard.
 func getJSON[T any](ctx context.Context, c *client, target string) (T, error) {
-	var zero T
+	r, err := getResponse[T](ctx, c, target)
+	return r.Data, err
+}
+
+// getResponse is getJSON returning the warnings too.
+func getResponse[T any](ctx context.Context, c *client, target string) (response[T], error) {
+	var r response[T]
 	resp, err := c.do(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return zero, err
+		return r, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	var env struct {
-		apiEnvelope
-		Data T `json:"data"`
-	}
 	dec := json.NewDecoder(newBoundedReader(resp.Body, smallBodyLimit, smallBodyLimit))
 	// A type error in data still fills the envelope, and an API error
 	// explains it better than the decode error does.
-	err = dec.Decode(&env)
+	err = dec.Decode(&r)
 	switch {
-	case env.Status != "success" && (err == nil || env.Status != ""):
-		return zero, apiStatusError(&env.apiEnvelope)
+	case r.Status != "success" && (err == nil || r.Status != ""):
+		return response[T]{}, apiStatusError(&r.apiEnvelope)
 	case err != nil:
+		return response[T]{}, fmt.Errorf("decode response: %w", err)
+	}
+	return r, nil
+}
+
+// getObject sends a GET request and decodes its whole body, which carries
+// no API envelope (Grafana Mimir's cardinality API), through the small-body
+// guard.
+func getObject[T any](ctx context.Context, c *client, target string) (T, error) {
+	var v T
+	resp, err := c.do(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return v, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if err := json.NewDecoder(newBoundedReader(resp.Body, smallBodyLimit, smallBodyLimit)).Decode(&v); err != nil {
+		var zero T
 		return zero, fmt.Errorf("decode response: %w", err)
 	}
-	return env.Data, nil
+	return v, nil
 }
 
 // noRedirects returns a copy of c that never follows a redirect. A followed

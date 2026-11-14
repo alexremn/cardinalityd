@@ -1,0 +1,28 @@
+Source:   otlp ../source/otlp/testdata/collector.jsonl
+Series:   274 total, 274 analyzed in 17 metrics
+Cost:     $0.02/month estimated for the analyzed series (selfhosted, price data of 2026-11-14)
+Findings: 7
+
+RANK  METRIC                          SERIES  SHARE  COST/MONTH  WORST LABEL      FINDINGS
+   1  fixture_http_requests_total        120  43.8%      <$0.01  handler (6)             0
+   2  fixture_cpu_seconds_total           64  23.4%      <$0.01  cpu (16)                0
+   3  fixture_hex_spans_total             10   3.6%      <$0.01  trace_id (10)           1
+   4  fixture_ip_connections              10   3.6%      <$0.01  client_ip (10)          1
+   5  fixture_numeric_orders_total        10   3.6%      <$0.01  order_id (10)           1
+   6  fixture_path_requests_total         10   3.6%      <$0.01  path (10)               1
+   7  fixture_pod_restarts_total          10   3.6%      <$0.01  pod (10)                1
+   8  fixture_timestamp_events_total      10   3.6%      <$0.01  started_at (10)         1
+
+… 9 more metrics not shown; the findings below cover them too
+
+FINDINGS
+METRIC                          LABEL       FINDING       CONFIDENCE  DISTINCT  EXAMPLE                               FIX
+fixture_uuid_requests_total     request_id  uuid                 81%        10  18c99379-ecb4-4bd0-8655-f7e70ae1ebb0  drop-label
+fixture_pod_restarts_total      pod         pod-suffix           77%        10  checkout-zvkk76fkj-wlqrc              drop-label
+fixture_timestamp_events_total  started_at  timestamp            77%        10  2020-08-03T00:43:19Z                  drop-label
+fixture_hex_spans_total         trace_id    hex-id               73%        10  017375679d6bb9ea5bd324dc0cc2cafe      drop-label
+fixture_ip_connections          client_ip   ip-address           73%        10  115.31.0.140                          drop-label
+fixture_path_requests_total     path        path-with-id         73%        10  /api/users/136893/orders              normalize-label
+fixture_numeric_orders_total    order_id    numeric-id           64%        10  163862                                drop-label
+
+What to change for each finding is in --format json, under suggested_fix.recommendation.

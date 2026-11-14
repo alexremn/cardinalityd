@@ -160,13 +160,13 @@ func TestDiscover_WarnsAboutTheMetricCap(t *testing.T) {
 			f := newFake(t, "", replay(map[string]reply{"tsdb": ok(tt.tsdb)}))
 			s := newTestSource(t, f.URL, func(o *Options) { o.Limit = tt.limit })
 
-			stats, targets, err := s.discover(context.Background())
+			p, err := s.discover(context.Background(), window{})
 
-			if err != nil || !slices.Equal(stats.Warnings, tt.want) {
-				t.Fatalf("discover = %q, %v; want warnings %q", stats.Warnings, err, tt.want)
+			if err != nil || !slices.Equal(p.stats.Warnings, tt.want) {
+				t.Fatalf("discover = %q, %v; want warnings %q", p.stats.Warnings, err, tt.want)
 			}
-			if wantN := min(tsdbLimit(&s.opts), strings.Count(tt.tsdb, `"name"`)); len(targets) != wantN {
-				t.Errorf("selected %d metrics; want %d", len(targets), wantN)
+			if wantN := min(tsdbLimit(&s.opts), strings.Count(tt.tsdb, `"name"`)); len(p.targets) != wantN {
+				t.Errorf("selected %d metrics; want %d", len(p.targets), wantN)
 			}
 		})
 	}

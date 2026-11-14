@@ -173,6 +173,9 @@ type Input struct {
 	PricingVersion int
 	PricingUpdated string
 	Heuristics     heuristics.Options
+	// NoRelabel leaves every finding's options empty: the series were not
+	// scraped by Prometheus, so relabel rules would name the wrong things.
+	NoRelabel bool
 	// Warnings are appended after the source's own.
 	Warnings []string
 }
@@ -215,7 +218,7 @@ func Build(in Input) Report {
 	for i := range stats {
 		m := &stats[i]
 		r.Metrics = append(r.Metrics, buildMetric(m, in.Stats.MetricTypes[m.Name], total, in.Estimator))
-		r.Findings = append(r.Findings, buildFindings(m, in.Heuristics)...)
+		r.Findings = append(r.Findings, buildFindings(m, in.Heuristics, in.NoRelabel)...)
 		if m.Owners != nil {
 			hasOwners = true
 		}
@@ -274,7 +277,7 @@ func buildMetric(m *analyze.MetricStats, typ string, total uint64, est Estimator
 	return out
 }
 
-func buildFindings(m *analyze.MetricStats, opts heuristics.Options) []Finding {
+func buildFindings(m *analyze.MetricStats, opts heuristics.Options, noRelabel bool) []Finding {
 	var out []Finding
 	for i := range m.Labels {
 		l := &m.Labels[i]
@@ -287,6 +290,9 @@ func buildFindings(m *analyze.MetricStats, opts heuristics.Options) []Finding {
 		}, opts)
 		for _, f := range found {
 			s := fix.Suggest(m.Name, l.Name, f)
+			if noRelabel {
+				s.Options = nil
+			}
 			out = append(out, Finding{
 				Metric:              m.Name,
 				Label:               l.Name,

@@ -3,6 +3,8 @@ package promapi
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -17,6 +19,11 @@ const (
 	// detectOnlyLimit is enough to tell the backends apart.
 	detectOnlyLimit = 10
 )
+
+// errThanosReceive is a TSDB status listing one entry per tenant, as the
+// remote-write port of Thanos Receive serves it.
+var errThanosReceive = errors.New("the TSDB status lists one entry per tenant, as Thanos Receive does; " +
+	"Thanos Receive has no query API and is not supported: point the tool at Thanos Query instead")
 
 // nameCount is one entry of the TSDB status lists.
 type nameCount struct {
@@ -40,8 +47,20 @@ type tsdbStatus struct {
 	SeriesCountByLabelValuePair  []nameCount `json:"seriesCountByLabelValuePair"`
 }
 
-type buildInfo struct {
-	Version string `json:"version"`
+// tsdbData is the data member of a TSDB status response. An array, one
+// object per tenant, is recorded instead of decoded.
+type tsdbData struct {
+	tsdbStatus
+	perTenant bool
+}
+
+// UnmarshalJSON decodes an object into tsdbStatus and only notes an array.
+func (d *tsdbData) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '[' {
+		d.perTenant = true
+		return nil
+	}
+	return json.Unmarshal(b, &d.tsdbStatus)
 }
 
 // target is one metric to analyse.
@@ -67,17 +86,39 @@ func tsdbLimit(o *Options) int {
 // and VictoriaMetrics reads topN; each ignores the other.
 func (s *Source) fetchTSDBStatus(ctx context.Context) (tsdbStatus, error) {
 	n := strconv.Itoa(tsdbLimit(&s.opts))
-	st, err := getJSON[tsdbStatus](ctx, s.client,
-		s.client.endpoint(url.Values{"limit": {n}, "topN": {n}}, "api", "v1", "status", "tsdb"))
-	if err != nil {
-		return st, fmt.Errorf("TSDB status: %w", err)
+	d, err := s.tsdbCall(ctx, url.Values{"limit": {n}, "topN": {n}})
+	switch {
+	case err != nil:
+		return tsdbStatus{}, err
+	case d.perTenant:
+		return tsdbStatus{}, errThanosReceive
 	}
-	return st, nil
+	return d.tsdbStatus, nil
 }
 
-// detect names the backend from the shape of its TSDB status.
-func detect(st *tsdbStatus) (backend string, totalSeries uint64) {
+// tsdbCall sends one TSDB status request. A response with warnings counts
+// as failed: Thanos Query turns a failing store into a warning next to
+// zeroed numbers.
+func (s *Source) tsdbCall(ctx context.Context, q url.Values) (tsdbData, error) {
+	r, err := getResponse[tsdbData](ctx, s.client, s.client.endpoint(q, "api", "v1", "status", "tsdb"))
+	if err == nil && len(r.Warnings) > 0 {
+		err = fmt.Errorf("the response has %d warnings, so its numbers are not used; the first: %s",
+			len(r.Warnings), sanitize(r.Warnings[0]))
+	}
+	if err != nil {
+		return tsdbData{}, fmt.Errorf("TSDB status: %w", err)
+	}
+	return r.Data, nil
+}
+
+// detect names the backend from the shape of its TSDB status and the
+// version its build info reports: Thanos Query answers in Prometheus' shape
+// with a 0.x version of its own.
+func detect(st *tsdbStatus, version string) (backend string, totalSeries uint64) {
+	major, _, _ := strings.Cut(version, ".")
 	switch {
+	case st.HeadStats != nil && major == "0":
+		return BackendThanos, st.HeadStats.NumSeries
 	case st.HeadStats != nil:
 		return BackendPrometheus, st.HeadStats.NumSeries
 	case st.TotalSeries != nil:
@@ -88,9 +129,9 @@ func detect(st *tsdbStatus) (backend string, totalSeries uint64) {
 }
 
 // selectTargets returns the named metrics, or the backend's metrics ranked by
-// series count (desc, then name), at most tsdbLimit of them even when a
-// server returns a longer list than requested.
-func selectTargets(o *Options, counts []nameCount) []target {
+// series count (desc, then name), at most limit of them even when a server
+// returns a longer list than requested.
+func selectTargets(o *Options, counts []nameCount, limit int) []target {
 	if len(o.Metrics) > 0 {
 		reported := make(map[string]uint64, len(counts))
 		for _, c := range counts {
@@ -111,7 +152,7 @@ func selectTargets(o *Options, counts []nameCount) []target {
 		}
 		return strings.Compare(a.Name, b.Name)
 	})
-	limit := min(tsdbLimit(o), len(ranked))
+	limit = min(limit, len(ranked))
 	out := make([]target, 0, limit)
 	seen := make(map[string]bool, limit)
 	for _, c := range ranked {

@@ -82,8 +82,8 @@ func declaredTypes(text string) map[string]string {
 
 func (f *fakeBackend) metadata(w http.ResponseWriter, r *http.Request) {
 	f.record(r)
-	if q := r.URL.Query(); q.Get("limit") == "" || q.Get("limit_per_metric") == "" {
-		f.t.Errorf("metadata query must be bounded: %s", r.URL.RawQuery)
+	if q := r.URL.Query(); q.Get("limit") == "" || q.Has("limit_per_metric") {
+		f.t.Errorf("metadata query must be bounded by limit alone: %s", r.URL.RawQuery)
 	}
 	if f.families == nil {
 		http.NotFound(w, r)

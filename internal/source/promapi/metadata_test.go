@@ -2,6 +2,7 @@ package promapi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -72,7 +73,7 @@ func TestStream_MetricTypesFromMetadata(t *testing.T) {
 	if !maps.Equal(stats.MetricTypes, want) || len(stats.Warnings) != 0 {
 		t.Errorf("types = %v, warnings %q; want %v", stats.MetricTypes, stats.Warnings, want)
 	}
-	if query != "limit=10000&limit_per_metric=1" {
+	if query != "limit=10000" {
 		t.Errorf("metadata query = %q", query)
 	}
 	// After discovery, before any per-metric call: never more in flight than
@@ -124,10 +125,10 @@ func TestStream_MetadataFailuresAreSilent(t *testing.T) {
 }
 
 func TestStream_MetadataTypesAreChecked(t *testing.T) {
-	// Arrange: VictoriaMetrics spells one type with a space.
+	// Arrange
 	body := `{"status":"success","data":{` +
 		`"prometheus_http_requests_total":[{"type":"unknown"}],` +
-		`"prometheus_http_response_size_bytes":[{"type":"gauge histogram"}],` +
+		`"prometheus_http_response_size_bytes":[{"type":"Histogram"}],` +
 		`"prometheus_http_requests":[{"type":"COUNTER"}],` +
 		`"prometheus_http_response_size_bytes_bucket":[]}}`
 
@@ -140,22 +141,159 @@ func TestStream_MetadataTypesAreChecked(t *testing.T) {
 	}
 }
 
-func TestStream_MetadataKeepsOnlyTheSelectedMetrics(t *testing.T) {
-	// Arrange: a server that ignores limit and lists far more families.
+// familiesBody renders a metadata response with the given families first
+// and then others up to n families in all.
+func familiesBody(n int, first map[string]string) string {
 	var b strings.Builder
-	b.WriteString(`{"status":"success","data":{"prometheus_http_requests_total":[{"type":"counter"},{"type":"gauge"}]`)
-	for i := range 2 * maxMetadataFamilies {
-		b.WriteString(`,"other_` + strconv.Itoa(i) + `_total":[{"type":"counter"}]`)
+	b.WriteString(`{"status":"success","data":{`)
+	i := 0
+	for _, family := range slices.Sorted(maps.Keys(first)) {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"` + family + `":[{"type":"` + first[family] + `","help":"h","unit":""}]`)
+		i++
+	}
+	for ; i < n; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`"other_` + strconv.Itoa(i) + `_total":[{"type":"counter","help":"` + strings.Repeat("x", 50) + `"}]`)
 	}
 	b.WriteString(`}}`)
+	return b.String()
+}
+
+func TestStream_MetadataSubsetBoundary(t *testing.T) {
+	selected := map[string]string{"prometheus_http_requests_total": "counter", "prometheus_http_response_size_bytes": "histogram"}
+	tests := []struct {
+		name     string
+		families int
+		want     map[string]string
+	}{
+		{"just under the limit", maxMetadataFamilies - 1, map[string]string{
+			"prometheus_http_requests_total":             source.TypeCounter,
+			"prometheus_http_response_size_bytes_bucket": source.TypeHistogram,
+		}},
+		{"at the limit: possibly a subset, so no types", maxMetadataFamilies, nil},
+		{"a server ignoring the limit", 3 * maxMetadataFamilies, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Act
+			stats, keys := metadataRun(t, replyWith(ok(familiesBody(tt.families, selected))))
+
+			// Assert: no warning either way, and the run goes on.
+			if !maps.Equal(stats.MetricTypes, tt.want) || len(stats.Warnings) != 0 || len(keys) != 5 {
+				t.Errorf("types = %v, warnings %q, calls %q; want %v", stats.MetricTypes, stats.Warnings, keys, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecodeMetadata_RetainsOnlyTheCandidates(t *testing.T) {
+	// Arrange: far more families than selected.
+	keep := candidateFamilies([]target{{name: "a_total"}, {name: "h_bucket"}, {name: "g"}})
+	body := familiesBody(maxMetadataFamilies-1, map[string]string{"a": "counter", "h": "histogram", "g": "gauge", "z": "gauge"})
 
 	// Act
-	stats, _ := metadataRun(t, replyWith(ok(b.String())))
+	got, err := decodeMetadata(newBoundedReader(strings.NewReader(body), smallBodyLimit, maxValueBytes), keep)
 
 	// Assert
-	want := map[string]string{"prometheus_http_requests_total": source.TypeCounter}
-	if !maps.Equal(stats.MetricTypes, want) {
-		t.Errorf("types = %v; want only the selected metric, with its first type", stats.MetricTypes)
+	want := map[string]string{"a": "counter", "h": "histogram", "g": "gauge"}
+	if err != nil || !maps.Equal(got, want) {
+		t.Fatalf("decodeMetadata = %v, %v; want only the candidates %v", got, err, want)
+	}
+}
+
+func TestCandidateFamilies(t *testing.T) {
+	got := candidateFamilies([]target{
+		{name: "x_bucket"}, {name: "y_gcount"}, {name: "z_created"}, {name: "w_info"},
+		{name: "plain"}, {name: "a_b_total"}, {name: "_total"}, {name: "q_seconds"},
+	})
+
+	want := map[string]bool{
+		"x_bucket": true, "x": true, "y_gcount": true, "y": true, "z_created": true, "z": true,
+		"w_info": true, "w": true, "plain": true, "a_b_total": true, "a_b": true, "_total": true, "": true, "q_seconds": true,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("candidateFamilies = %v; want %v", got, want)
+	}
+}
+
+func TestDecodeMetadata(t *testing.T) {
+	keep := map[string]bool{"a": true, "b": true}
+	tests := []struct {
+		name    string
+		body    string
+		want    map[string]string
+		wantErr string
+	}{
+		{name: "agreeing duplicates", body: `{"status":"success","data":{"a":[{"type":"counter","help":"x"},{"type":"counter","help":"y"}]}}`,
+			want: map[string]string{"a": "counter"}},
+		{name: "conflicting entries have no type, whatever their order",
+			body: `{"status":"success","data":{"a":[{"type":"counter"},{"type":"gauge"},{"type":"counter"}],"b":[{"type":"gauge"},{"type":"counter"}]}}`,
+			want: map[string]string{"a": "", "b": ""}},
+		{name: "a family listed twice must agree with itself",
+			body: `{"status":"success","data":{"a":[{"type":"counter"}],"b":[{"type":"gauge"}],"a":[{"type":"gauge"}],"b":[{"type":"gauge"}]}}`,
+			want: map[string]string{"a": "", "b": "gauge"}},
+		{name: "VictoriaMetrics spelling", body: `{"status":"success","data":{"a":[{"type":"gauge histogram"}]}}`,
+			want: map[string]string{"a": "gaugehistogram"}},
+		{name: "unknown and miscased types are no type", body: `{"status":"success","data":{"a":[{"type":"unknown"}],"b":[{"type":"Counter"}]}}`,
+			want: map[string]string{"a": "", "b": ""}},
+		{name: "one unknown entry spoils agreement", body: `{"status":"success","data":{"a":[{"type":"counter"},{"type":"unknown"}]}}`,
+			want: map[string]string{"a": ""}},
+		{name: "no entries, null entries, entry without type",
+			body: `{"status":"success","data":{"a":[],"b":null,"c":[{"help":"x"}]}}`, want: map[string]string{"a": "", "b": ""}},
+		{name: "status after data", body: `{"data":{"a":[{"type":"counter"}]},"status":"success","warnings":["w"]}`,
+			want: map[string]string{"a": "counter"}},
+		{name: "data null", body: `{"status":"success","data":null}`, want: map[string]string{}},
+		{name: "Thanos over Receive", body: `{"status":"success","data":{}}`, want: map[string]string{}},
+		{name: "status error", body: `{"status":"error","errorType":"bad_data","error":"x"}`, wantErr: `API status "error"`},
+		{name: "status missing", body: `{"data":{"a":[{"type":"counter"}]}}`, wantErr: `API status ""`},
+		{name: "status not a string", body: `{"status":1}`, wantErr: "status"},
+		{name: "not an object", body: `[]`, wantErr: "expected {"},
+		{name: "empty body", body: ``, wantErr: "unexpected EOF"},
+		{name: "data not an object", body: `{"status":"success","data":[]}`, wantErr: "data: expected {"},
+		{name: "family not an array", body: `{"status":"success","data":{"a":"counter"}}`, wantErr: "family 1: expected array"},
+		{name: "entry not an object", body: `{"status":"success","data":{"a":["counter"]}}`, wantErr: "entry 0: expected {"},
+		{name: "type not a string", body: `{"status":"success","data":{"a":[{"type":1}]}}`, wantErr: "type"},
+		{name: "skipped family malformed", body: `{"status":"success","data":{"z":[{"type":}]}}`, wantErr: "family 1: missing value"},
+		{name: "cut in an entry", body: `{"status":"success","data":{"a":[{"type":"coun`, wantErr: "family 1: entry 0: type: unexpected EOF"},
+		{name: "cut between entries", body: `{"status":"success","data":{"a":[{"type":"counter"},`, wantErr: "family 1: entry 1: unexpected end"},
+		{name: "cut in data", body: `{"status":"success","data":{"a":[]`, wantErr: "unexpected end"},
+		{name: "cut at the end", body: `{"status":"success","data":{}`, wantErr: "unexpected end"},
+		{name: "unclosed entry list", body: `{"status":"success","data":{"a":[{"type":"counter"}}}`, wantErr: "family 1: invalid character '}' after array element"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Act
+			got, err := decodeMetadata(newBoundedReader(strings.NewReader(tt.body), smallBodyLimit, maxValueBytes), keep)
+
+			// Assert
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("err = %v; want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || !maps.Equal(got, tt.want) {
+				t.Errorf("decodeMetadata = %v, %v; want %v", got, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestDecodeMetadata_OneOversizedFamily(t *testing.T) {
+	// Arrange: a skipped family bigger than one JSON value may be.
+	body := `{"status":"success","data":{"z":[{"help":"` + strings.Repeat("x", 2*maxValueBytes) + `"}],"a":[{"type":"counter"}]}}`
+
+	// Act
+	_, err := decodeMetadata(newBoundedReader(strings.NewReader(body), smallBodyLimit, maxValueBytes), map[string]bool{"a": true})
+
+	// Assert
+	if !errors.Is(err, errTooLarge) {
+		t.Fatalf("err = %v; want errTooLarge", err)
 	}
 }
 

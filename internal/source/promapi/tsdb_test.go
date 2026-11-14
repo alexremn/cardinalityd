@@ -58,7 +58,7 @@ func TestSelectTargets(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Act
-			got := selectTargets(&tt.opts, counts)
+			got := selectTargets(&tt.opts, counts, tsdbLimit(&tt.opts))
 
 			// Assert
 			if !slices.Equal(got, tt.want) {
@@ -74,7 +74,7 @@ func TestSelectTargets_CapsAHostileList(t *testing.T) {
 		counts[i] = nameCount{Name: "m" + string(rune('a'+i%26)) + string(rune(i)), Value: uint64(i)}
 	}
 
-	got := selectTargets(&Options{}, counts)
+	got := selectTargets(&Options{}, counts, maxTSDBLimit)
 
 	if len(got) != maxTSDBLimit {
 		t.Fatalf("selected %d metrics; want at most %d", len(got), maxTSDBLimit)
@@ -86,16 +86,21 @@ func TestDetect(t *testing.T) {
 	tests := []struct {
 		name        string
 		st          tsdbStatus
+		version     string
 		wantBackend string
 		wantTotal   uint64
 	}{
-		{"head stats", tsdbStatus{HeadStats: &headStats{NumSeries: 3}, TotalSeries: &total}, BackendPrometheus, 3},
-		{"total series", tsdbStatus{TotalSeries: &total}, BackendVictoriaMetrics, 7},
-		{"neither", tsdbStatus{}, "", 0},
+		{"head stats", tsdbStatus{HeadStats: &headStats{NumSeries: 3}, TotalSeries: &total}, "3.16.0", BackendPrometheus, 3},
+		{"head stats without a version", tsdbStatus{HeadStats: &headStats{NumSeries: 3}}, "", BackendPrometheus, 3},
+		{"head stats and major version 0", tsdbStatus{HeadStats: &headStats{NumSeries: 3}}, "0.42.5", BackendThanos, 3},
+		{"a version starting with 0 but not major 0", tsdbStatus{HeadStats: &headStats{NumSeries: 3}}, "03.1", BackendPrometheus, 3},
+		{"total series", tsdbStatus{TotalSeries: &total}, "2.24.0", BackendVictoriaMetrics, 7},
+		{"total series with version 0", tsdbStatus{TotalSeries: &total}, "0.1", BackendVictoriaMetrics, 7},
+		{"neither", tsdbStatus{}, "0.42.5", "", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			backend, got := detect(&tt.st)
+			backend, got := detect(&tt.st, tt.version)
 			if backend != tt.wantBackend || got != tt.wantTotal {
 				t.Errorf("detect = %q, %d; want %q, %d", backend, got, tt.wantBackend, tt.wantTotal)
 			}

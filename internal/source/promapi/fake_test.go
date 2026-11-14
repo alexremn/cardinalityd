@@ -77,6 +77,14 @@ func (r *request) key() string {
 		return k
 	case r.Route == "/api/v1/series":
 		return "series " + metricOf(r.Form.Get("match[]"))
+	case r.Route == "/api/v1/cardinality/label_names":
+		return "card names " + metricOf(r.Query.Get("selector"))
+	case r.Route == "/api/v1/cardinality/label_values":
+		k := "card values"
+		if sel := r.Query.Get("selector"); sel != "" {
+			k += " " + metricOf(sel)
+		}
+		return k + " " + strings.Join(r.Query["label_names[]"], ",")
 	case strings.HasPrefix(r.Route, "/api/v1/label/") && strings.HasSuffix(r.Route, "/values"):
 		return "values " + strings.TrimSuffix(strings.TrimPrefix(r.Route, "/api/v1/label/"), "/values")
 	}

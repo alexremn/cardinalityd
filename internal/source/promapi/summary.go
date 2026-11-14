@@ -45,7 +45,7 @@ func (s *Source) summarise(ctx context.Context, w window, t target) (*source.Met
 		}
 		focus, err := s.metricStatus(ctx, sel, topN, l.Name)
 		if err != nil {
-			return nil, warnings, fmt.Errorf("label %q: %w", l.Name, err)
+			return nil, warnings, fmt.Errorf("label %q: %w", clip(l.Name, maxServerText), err)
 		}
 		l.Top = topValues(focus.SeriesCountByFocusLabelValue, topN)
 		if l.Distinct <= uint64(len(l.Top)) {
@@ -53,7 +53,7 @@ func (s *Source) summarise(ctx context.Context, w window, t target) (*source.Met
 		}
 		sample, err := s.sampleValues(ctx, w, sel, l)
 		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("label %q: value sample: %v", l.Name, err))
+			warnings = append(warnings, fmt.Sprintf("label %q: value sample: %v", clip(l.Name, maxServerText), err))
 			continue
 		}
 		l.Sample = sample
@@ -68,11 +68,8 @@ func (s *Source) metricStatus(ctx context.Context, sel string, topN int, focusLa
 	if focusLabel != "" {
 		q.Set("focusLabel", focusLabel)
 	}
-	st, err := getJSON[tsdbStatus](ctx, s.client, s.client.endpoint(q, "api", "v1", "status", "tsdb"))
-	if err != nil {
-		return st, fmt.Errorf("TSDB status: %w", err)
-	}
-	return st, nil
+	d, err := s.tsdbCall(ctx, q)
+	return d.tsdbStatus, err
 }
 
 // mergeLabels joins the per-label series and distinct-value counts, sorted by
@@ -97,7 +94,7 @@ func mergeLabels(st *tsdbStatus, topN int) (labels []source.LabelSummary, warnin
 	}
 	for _, name := range oneSided(series, distinct) {
 		warnings = append(warnings, fmt.Sprintf(
-			"label %q is missing from one of the backend's label lists; it was not analysed", name))
+			"label %q is missing from one of the backend's label lists; it was not analysed", clip(name, maxServerText)))
 	}
 	return labels, warnings
 }
@@ -206,10 +203,11 @@ func completeTop(values []source.ValueCount, l *source.LabelSummary) ([]source.V
 // empty values, repeats and values already in Top.
 func (s *Source) sampleValues(ctx context.Context, w window, sel string, l *source.LabelSummary) ([]string, error) {
 	q := url.Values{
-		"match[]": {sel},
-		"start":   {w.start},
-		"end":     {w.end},
-		"limit":   {strconv.Itoa(s.opts.SampleSize)},
+		"match[]":          {sel},
+		"start":            {w.start},
+		"end":              {w.end},
+		"limit":            {strconv.Itoa(s.opts.SampleSize)},
+		"partial_response": {"false"},
 	}
 	values, err := getJSON[[]string](ctx, s.client,
 		s.client.endpoint(q, "api", "v1", "label", pathSegment(l.Name), "values"))

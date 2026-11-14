@@ -1,5 +1,9 @@
 # Demo and end-to-end stack: a static /metrics endpoint, a Prometheus that
-# scrapes it and a VictoriaMetrics that receives the same data by import.
+# scrapes it, a VictoriaMetrics that receives the same data by import, and an
+# OpenTelemetry Collector that scrapes it too and writes OTLP JSON. The
+# end-to-end tests add Thanos (a sidecar on that Prometheus and a querier),
+# Grafana Mimir and Cortex, fed by remote write from the same Prometheus; they
+# are in the test profile, so the demo never starts them.
 # Nothing is published on the host; everything talks over the compose network.
 name: cardinalityd-demo
 
@@ -21,7 +25,8 @@ services:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=1h
     volumes:
-      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # demo/e2e.sh sets prometheus-e2e.yml: the same scrape, plus remote write.
+      - ./${PROMETHEUS_CONFIG:-prometheus.yml}:/etc/prometheus/prometheus.yml:ro
     depends_on:
       target:
         condition: service_healthy
@@ -41,6 +46,54 @@ services:
       timeout: 2s
       retries: 60
 
+  # A real OpenTelemetry Collector: scrapes the target as Prometheus does
+  # and writes OTLP JSON for --source otlp. The image is built from scratch
+  # (no shell, no wget), so it has no healthcheck; lib.sh waits for its file.
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./otelcol.yaml:/etc/otelcol-contrib/config.yaml:ro
+      - ./.work/otlp:/otlp
+    depends_on:
+      target:
+        condition: service_healthy
+
+  thanos-sidecar:
+    profiles: [test]
+    image: quay.io/thanos/thanos:v0.42.5
+    command:
+      - sidecar
+      - --prometheus.url=http://prometheus:9090
+      - --grpc-address=0.0.0.0:10901
+      - --http-address=0.0.0.0:10902
+    depends_on: [prometheus]
+
+  thanos-query:
+    profiles: [test]
+    image: quay.io/thanos/thanos:v0.42.5
+    command:
+      - query
+      - --grpc-address=0.0.0.0:10901
+      - --http-address=0.0.0.0:10902
+      - --endpoint=thanos-sidecar:10901
+    depends_on: [thanos-sidecar]
+
+  mimir:
+    profiles: [test]
+    image: grafana/mimir:3.2.5
+    command: ["-config.file=/etc/mimir/mimir.yaml", "-target=all"]
+    volumes:
+      - ./mimir.yaml:/etc/mimir/mimir.yaml:ro
+      - ./mimir-runtime.yaml:/etc/mimir/runtime.yaml:ro
+
+  cortex:
+    profiles: [test]
+    image: quay.io/cortexproject/cortex:v1.21.1
+    command: ["-config.file=/etc/cortex/cortex.yaml", "-target=all"]
+    volumes:
+      - ./cortex.yaml:/etc/cortex/cortex.yaml:ro
+
   # Runs the freshly built binary: docker compose run --rm cardinalityd <args>
   cardinalityd:
     profiles: [tool]
@@ -49,6 +102,7 @@ services:
     volumes:
       - ../bin/cardinalityd-linux:/usr/local/bin/cardinalityd:ro
       - ./teams.yaml:/etc/cardinalityd/teams.yaml:ro
+      - ./.work/otlp:/otlp:ro
 
   # Runs the Go end-to-end tests against the live backends.
   e2e:
@@ -60,6 +114,10 @@ services:
       E2E_SCRAPE_URL: http://target:8080/metrics
       E2E_PROMETHEUS_URL: http://prometheus:9090
       E2E_VICTORIAMETRICS_URL: http://victoriametrics:8428
+      E2E_THANOS_URL: http://thanos-query:10902
+      E2E_MIMIR_URL: http://mimir:9009/prometheus
+      E2E_CORTEX_URL: http://cortex:9009/prometheus
+      E2E_OTLP_FILE: /src/demo/.work/otlp/metrics.jsonl
       E2E_SEED: ${E2E_SEED:-1}
       E2E_SCALE: ${E2E_SCALE:-2000}
     volumes:

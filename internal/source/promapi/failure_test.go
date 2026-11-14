@@ -73,14 +73,19 @@ func TestStream_TSDBStatusFailing(t *testing.T) {
 		wantErr string
 		wantMsg string
 	}{
-		{"404 without metrics", reply{http.StatusNotFound, promNotFound}, nil,
-			"backend does not expose TSDB status", ""},
 		{"api error without metrics", ok(`{"status":"error","errorType":"bad_data","error":"nope"}`), nil,
 			"metrics must be named explicitly", ""},
+		{"500 without metrics", reply{http.StatusInternalServerError, "oops"}, nil,
+			"TSDB status unavailable, so the metrics must be named explicitly: TSDB status: GET /api/v1/status/tsdb: HTTP 500 Internal Server Error", ""},
 		{"undecodable with metrics", ok(`{"status":"success","data":`), []string{"up"}, "",
 			"TSDB status unavailable"},
 		{"400 with metrics", reply{http.StatusBadRequest, promLimitError}, []string{"up"}, "",
 			"HTTP 400: bad_data: limit must not exceed 10000"},
+		{"404 with metrics", reply{http.StatusNotFound, promNotFound}, []string{"up"}, "",
+			"the backend has no TSDB status, so it cannot rank metrics by size, analysing the named metrics with the series API: " +
+				"TSDB status: GET /api/v1/status/tsdb: HTTP 404 Not Found"},
+		{"warnings with metrics", ok(`{"status":"success","data":{"headStats":{"numSeries":0}},"warnings":["store down"]}`), []string{"up"}, "",
+			"TSDB status unavailable, analysing the named metrics with the series API: TSDB status: the response has 1 warnings, so its numbers are not used; the first: store down"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

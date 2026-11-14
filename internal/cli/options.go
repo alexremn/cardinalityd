@@ -11,12 +11,14 @@ import (
 	"github.com/alexremn/cardinalityd/internal/analyze"
 	"github.com/alexremn/cardinalityd/internal/config"
 	"github.com/alexremn/cardinalityd/internal/heuristics"
+	"github.com/alexremn/cardinalityd/internal/source/otlp"
 	"github.com/alexremn/cardinalityd/internal/source/promapi"
 )
 
 const (
 	sourceScrape  = "scrape"
 	sourcePromAPI = "prom-api"
+	sourceOTLP    = "otlp"
 
 	formatTable = "table"
 	formatJSON  = "json"
@@ -76,19 +78,25 @@ type options struct {
 
 	strict     bool
 	configFile string
+
+	// printsRelabel marks a command whose output is Prometheus relabel
+	// rules, which need a source Prometheus scrapes.
+	printsRelabel bool
 }
 
 // register declares the flags. Commands that analyse a set of metrics also
 // get the selection and format flags.
 func (o *options) register(f *pflag.FlagSet, selection bool) {
-	f.StringVar(&o.source, "source", "", "where to read series from: scrape or prom-api (required)")
+	f.StringVar(&o.source, "source", "", "where to read series from: scrape, prom-api or otlp (required)")
 	f.StringVarP(&o.target, "target", "t", "",
-		"scrape: URL, file or - for stdin; prom-api: base URL of the API (required)")
+		"scrape: URL, file or - for stdin; prom-api: base URL of the API; otlp: OTLP JSON file or - for stdin (required)")
 	if selection {
 		f.StringVar(&o.format, "format", formatTable, "output format: table or json")
 		f.IntVar(&o.limit, flagLimit, defaultLimit,
-			"prom-api: analyse the N metrics with the most series, 0 for all the backend lists (at most 10000); "+
-				"scrape: everything is analysed, and top shows the N largest (analyze shows all unless set)")
+			"prom-api: analyse the N metrics with the most series, 0 for all the backend lists (at most 10000; "+
+				"Grafana Mimir ranks at most 500); a backend that cannot rank metrics by size (Cortex, Mimir without "+
+				"its cardinality API) needs 0, at one request per metric, or --metric. "+
+				"scrape and otlp: everything is analysed, and top shows the N largest (analyze shows all unless set)")
 		f.StringArrayVar(&o.metrics, "metric", nil, "analyse only this metric (repeatable)")
 	}
 	f.IntVar(&o.topK, "top-k", analyze.DefaultTopK, "top values reported per label")
@@ -99,27 +107,32 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 	f.StringVar(&o.pricesFile, "prices", "", "price data file replacing the built-in one")
 	f.StringVar(&o.teamsFile, "teams", "", "ownership rules file attributing series to teams")
 	f.StringArrayVar(&o.ignoreLabels, "ignore-label", nil,
-		"label the heuristics never flag (repeatable; replaces the default le, quantile, instance, job)")
+		"label the heuristics never flag (repeatable). It replaces the whole default list: le, quantile, instance, job, "+
+			"and with --source otlp every label from resource attributes or the scope, which are counted but not flagged")
 	f.Float64Var(&o.minConfidence, "min-confidence", heuristics.DefaultMinConfidence,
 		"findings below this confidence are not reported")
 
 	f.IntVar(&o.concurrency, "concurrency", promapi.DefaultConcurrency, "prom-api: maximum concurrent requests")
 	f.IntVar(&o.maxSeriesPerMetric, "max-series-per-metric", promapi.DefaultMaxSeriesPerMetric,
-		"prom-api on Prometheus: series fetched per metric; larger metrics are reported as incomplete")
+		"prom-api with the series API (Prometheus, Thanos, Cortex, Mimir without its cardinality API): "+
+			"series fetched per metric; larger metrics are reported as incomplete")
 	f.DurationVar(&o.lookback, "lookback", promapi.DefaultLookback,
-		"prom-api on Prometheus: analyse series active within this window")
+		"prom-api with the series API (Prometheus, Thanos, Cortex, Mimir without its cardinality API): "+
+			"analyse series active within this window")
 
 	f.DurationVar(&o.timeout, "timeout", defaultTimeout,
 		"longest wait for response headers, or for more of a response body; 0 for none")
 	f.DurationVar(&o.maxDuration, "max-duration", defaultMaxDuration, "stop the whole run after this long; 0 for no limit")
 	f.IntVar(&o.memoryLimitMiB, "memory-limit", defaultMemoryLimitMiB,
-		"stop when the analysis needs more than this many MiB; 0 for no limit")
+		fmt.Sprintf("stop when the analysis needs more than this many MiB; 0 for no limit. "+
+			"With --source otlp it also caps the distinct series of the input, at %d bytes each", otlp.BytesPerSeries))
 	f.StringVar(&o.bearerTokenFile, "bearer-token-file", "",
 		"file holding a bearer token (or set "+envBearerToken+")")
 	f.StringVar(&o.basicUser, "basic-auth-user", "", "user for HTTP basic authentication")
 	f.StringVar(&o.basicPasswordFile, "basic-auth-password-file", "",
 		"file holding the basic authentication password (or set "+envBasicPassword+")")
-	f.StringArrayVar(&o.headers, "header", nil, `extra request header as "Name: value" (repeatable)`)
+	f.StringArrayVar(&o.headers, "header", nil,
+		`extra request header as "Name: value" (repeatable), such as "X-Scope-OrgID: <tenant>" for Grafana Mimir or Cortex`)
 	f.StringVar(&o.caFile, "tls-ca-file", "", "PEM bundle of additional trusted certificate authorities")
 	f.BoolVar(&o.insecure, "tls-insecure-skip-verify", false, "do not verify the server's TLS certificate")
 
@@ -130,12 +143,8 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 
 // validate checks the flag values that do not need I/O.
 func (o *options) validate() error {
-	switch o.source {
-	case sourceScrape, sourcePromAPI:
-	case "":
-		return usagef("--source is required: %s or %s", sourceScrape, sourcePromAPI)
-	default:
-		return usagef("unknown --source %q: use %s or %s", o.source, sourceScrape, sourcePromAPI)
+	if err := o.validateSource(); err != nil {
+		return err
 	}
 	if o.target == "" {
 		return usagef("--target is required")
@@ -188,14 +197,49 @@ func (o *options) validate() error {
 	return nil
 }
 
+func (o *options) validateSource() error {
+	sources := sourceScrape + ", " + sourcePromAPI + " or " + sourceOTLP
+	if o.printsRelabel {
+		sources = sourceScrape + " or " + sourcePromAPI
+	}
+	switch o.source {
+	case sourceScrape, sourcePromAPI, sourceOTLP:
+	case "":
+		return usagef("--source is required: %s", sources)
+	default:
+		return usagef("unknown --source %q: use %s", o.source, sources)
+	}
+	if o.printsRelabel && o.source == sourceOTLP {
+		return usagef("fix prints Prometheus relabel rules, which do not apply to OTLP data; the recommendation " +
+			"for each finding is in `cardinalityd analyze --source otlp --format json`, under suggested_fix.recommendation")
+	}
+	return nil
+}
+
 // analyzeRows is how many metrics the detailed view shows; zero shows all.
-// A scrape is analysed in full whatever the limit, and shown in full unless
-// the user asked for less.
+// A scrape or a file of OTLP is analysed in full whatever the limit, and
+// shown in full unless the user asked for less.
 func (o *options) analyzeRows() int {
-	if o.source == sourceScrape && !o.limitSet {
+	if o.source != sourcePromAPI && !o.limitSet {
 		return 0
 	}
 	return o.limit
+}
+
+// otlpMaxSeries is how many distinct series an OTLP input may have: as many
+// as --memory-limit holds at what each costs the source; zero for no cap.
+func (o *options) otlpMaxSeries() uint64 {
+	return uint64(o.memoryLimitMiB) << 20 / otlp.BytesPerSeries //nolint:gosec // G115: validated as non-negative
+}
+
+// heuristicIgnore is the list of labels the heuristics skip: the user's,
+// or the built-in one plus the labels the source says describe the producer
+// of a series rather than what it measures.
+func (o *options) heuristicIgnore(resourceLabels []string) []string {
+	if o.ignoreLabels != nil || resourceLabels == nil {
+		return o.ignoreLabels
+	}
+	return append(heuristics.DefaultIgnoreLabels(), resourceLabels...)
 }
 
 // httpSettings resolves credentials and returns the target without them.

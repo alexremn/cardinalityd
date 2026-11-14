@@ -3,9 +3,13 @@
 //
 // Every request carries a metric-name equality matcher, a time window or a
 // server-side limit, and at most Options.Concurrency requests are in flight.
-// Plain Prometheus streams each metric's series; VictoriaMetrics, which
-// refuses large series queries, is analysed with its TSDB status
-// aggregation. The backend is detected, never assumed.
+// Prometheus and Thanos Query rank metrics with their TSDB status and stream
+// each metric's series; VictoriaMetrics, which refuses large series queries,
+// is analysed with its TSDB status aggregation, and Grafana Mimir with its
+// cardinality API. A backend with no bounded way to rank metrics (Cortex,
+// Mimir without the cardinality API) analyses only the named metrics, or
+// every metric it lists when asked to. The backend is detected, never
+// assumed.
 package promapi
 
 import (
@@ -35,6 +39,8 @@ const (
 const (
 	BackendPrometheus      = "prometheus"
 	BackendVictoriaMetrics = "victoriametrics"
+	BackendThanos          = "thanos"
+	BackendMimir           = "mimir"
 )
 
 const (
@@ -52,7 +58,9 @@ type Options struct {
 	// Concurrency is the maximum number of in-flight requests.
 	Concurrency int
 	// Limit selects the N metrics with the most series. 0 means every metric
-	// the backend lists, at most 10,000. Ignored when Metrics is set.
+	// the backend lists, at most 10,000 (500 on Grafana Mimir). A backend
+	// that cannot rank metrics by size refuses any other value. Ignored when
+	// Metrics is set.
 	Limit int
 	// Metrics names the metrics to analyse explicitly.
 	Metrics []string
@@ -193,63 +201,20 @@ type window struct{ start, end string }
 // Stream detects the backend, selects the metrics and delivers their series
 // or summaries to sink, calling it only from the calling goroutine.
 func (s *Source) Stream(ctx context.Context, sink source.Sink) (source.Stats, error) {
-	stats, targets, err := s.discover(ctx)
-	if err != nil || len(targets) == 0 {
-		return stats, err
-	}
-	// Sent before the workers start, so it never adds to their requests.
-	stats.MetricTypes = s.metricTypes(ctx, targets)
 	now := s.opts.Now()
 	w := window{start: unixSeconds(now.Add(-s.opts.Lookback)), end: unixSeconds(now)}
-	work := s.seriesStrategy(w)
-	if stats.Backend == BackendVictoriaMetrics {
-		work = s.summaryStrategy(w)
-	}
-	err = runPool(ctx, s.opts.Concurrency, targets, work, sink, &stats)
-	slices.Sort(stats.Warnings)
-	return stats, err
-}
-
-// discover sends the build info and TSDB status calls and picks the metrics.
-func (s *Source) discover(ctx context.Context) (source.Stats, []target, error) {
-	version := s.buildVersion(ctx)
-	st, err := s.fetchTSDBStatus(ctx)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return source.Stats{}, nil, ctxErr
+	p, err := s.discover(ctx, w)
+	if err == nil && len(p.targets) > 0 {
+		// Sent before the workers start, so it never adds to their requests.
+		p.stats.MetricTypes = s.metricTypes(ctx, p.targets)
+		work := s.seriesStrategy(w)
+		if p.summarise != nil {
+			work = summaryStrategy(w, p.summarise)
 		}
-		if len(s.opts.Metrics) == 0 {
-			return source.Stats{}, nil, fmt.Errorf(
-				"backend does not expose TSDB status, so the metrics must be named explicitly: %w", boundedError{err})
-		}
-		stats := source.Stats{Warnings: []string{
-			"TSDB status unavailable, analysing the named metrics with the series API: " + boundedError{err}.Error(),
-		}}
-		return stats, selectTargets(&s.opts, nil), nil
+		err = runPool(ctx, s.opts.Concurrency, p.targets, work, sink, &p.stats)
 	}
-	var stats source.Stats
-	stats.Backend, stats.TotalSeries = detect(&st)
-	if stats.Backend == BackendPrometheus {
-		// VictoriaMetrics reports a fake Prometheus version.
-		stats.BackendVersion = version
-	}
-	if len(s.opts.Metrics) == 0 && (s.opts.Limit == 0 || s.opts.Limit > maxTSDBLimit) &&
-		len(st.SeriesCountByMetricName) >= maxTSDBLimit {
-		stats.Warnings = append(stats.Warnings, fmt.Sprintf(
-			"the backend lists at least %d metric names; only the %d with the most series were analysed",
-			maxTSDBLimit, maxTSDBLimit))
-	}
-	return stats, selectTargets(&s.opts, st.SeriesCountByMetricName), nil
-}
-
-// buildVersion returns the version the backend reports, or "" when the call
-// fails: it is informational, so its failure is not worth a warning.
-func (s *Source) buildVersion(ctx context.Context) string {
-	info, err := getJSON[buildInfo](ctx, s.client, s.client.endpoint(nil, "api", "v1", "status", "buildinfo"))
-	if err != nil {
-		return ""
-	}
-	return sanitize(info.Version)
+	slices.Sort(p.stats.Warnings)
+	return p.stats, err
 }
 
 // seriesStrategy streams each metric's series in batches.
@@ -295,9 +260,9 @@ func (s *Source) seriesStrategy(w window) strategy {
 // summaryStrategy delivers one server-side summary per metric. A failed
 // metric with a listed count ends as truncated, so it keeps its place in the
 // ranking instead of vanishing.
-func (s *Source) summaryStrategy(w window) strategy {
+func summaryStrategy(w window, summarise summariser) strategy {
 	return func(ctx context.Context, t target, _ func(event) bool) event {
-		sum, warnings, err := s.summarise(ctx, w, t)
+		sum, warnings, err := summarise(ctx, w, t)
 		ev := event{summary: sum, warnings: warnings, err: err}
 		if err != nil && t.reported > 0 {
 			ev.end = &source.MetricEnd{Metric: t.name, Truncated: true, Reported: t.reported}

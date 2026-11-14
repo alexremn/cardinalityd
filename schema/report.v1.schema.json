@@ -23,9 +23,9 @@
       "additionalProperties": false,
       "required": ["type", "target"],
       "properties": {
-        "type": {"enum": ["scrape", "prom-api"]},
+        "type": {"enum": ["scrape", "prom-api", "otlp"], "description": "otlp: an OTLP JSON file, such as the OpenTelemetry Collector's file exporter writes."},
         "target": {"type": "string", "description": "Where the series were read from, without credentials or query string."},
-        "backend": {"type": "string", "description": "Detected implementation, for example prometheus or victoriametrics."},
+        "backend": {"type": "string", "description": "Detected implementation of an API source: prometheus, thanos, victoriametrics or mimir. Absent for scrape and otlp, and for a backend that was not identified, such as Cortex."},
         "backend_version": {"type": "string"}
       }
     },
@@ -80,6 +80,8 @@
     },
     "warnings": {"type": "array", "items": {"type": "string"}}
   },
+  "if": {"properties": {"source": {"properties": {"type": {"const": "otlp"}}}}},
+  "then": {"properties": {"findings": {"items": {"properties": {"suggested_fix": {"properties": {"options": {"maxItems": 0}}}}}}}},
   "$defs": {
     "count": {"type": "integer", "minimum": 0},
     "ratio": {"type": "number", "minimum": 0, "maximum": 1},
@@ -165,7 +167,7 @@
             "recommendation": {"type": "string", "description": "The fix at the source: change the instrumentation."},
             "options": {
               "type": "array",
-              "description": "Scrape-time alternatives, preferred first.",
+              "description": "Scrape-time alternatives (Prometheus relabel rules), preferred first. Always empty when source.type is otlp: the series were not scraped by Prometheus.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,

@@ -22,6 +22,10 @@ func (o *options) resolveTarget(h *config.HTTP) (string, error) {
 	if !strings.Contains(target, schemeSep) {
 		return o.plainTarget(target)
 	}
+	if o.source == sourceOTLP {
+		return "", usagef("--target %s: --source %s reads a file or - for stdin, not a URL",
+			strconv.Quote(displayTarget(target)), sourceOTLP)
+	}
 	u, err := url.Parse(target)
 	if err != nil {
 		// The parser's own message quotes the URL, and even its cause can
@@ -50,7 +54,7 @@ func (o *options) resolveTarget(h *config.HTTP) (string, error) {
 }
 
 // plainTarget handles a target without a scheme: a file or stdin for a
-// scrape, and a mistake for the API.
+// scrape or OTLP, and a mistake for the API.
 func (o *options) plainTarget(target string) (string, error) {
 	if o.source == sourcePromAPI {
 		return "", usagef("--target %s must be an http:// or https:// URL", strconv.Quote(displayTarget(target)))

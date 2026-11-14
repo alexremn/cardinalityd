@@ -1,0 +1,56 @@
+# Grafana Mimir, monolithic (-target=all), filesystem storage, for the
+# end-to-end tests. Based on docs/configurations/demo.yaml of mimir-3.2.5;
+# multi-tenancy stays at its default (on), so every request needs
+# X-Scope-OrgID.
+blocks_storage:
+  backend: filesystem
+  bucket_store:
+    sync_dir: /tmp/mimir/tsdb-sync
+  filesystem:
+    dir: /tmp/mimir/data/tsdb
+  tsdb:
+    dir: /tmp/mimir/tsdb
+
+compactor:
+  data_dir: /tmp/mimir/compactor
+  sharding_ring:
+    kvstore:
+      store: memberlist
+
+distributor:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: memberlist
+
+ingester:
+  ring:
+    instance_addr: 127.0.0.1
+    kvstore:
+      store: memberlist
+    replication_factor: 1
+
+ruler_storage:
+  backend: filesystem
+  filesystem:
+    dir: /tmp/mimir/rules
+
+server:
+  http_listen_port: 9009
+  log_level: warn
+
+store_gateway:
+  sharding_ring:
+    replication_factor: 1
+
+# The defaults (10 000 samples/s, 150 000 series per tenant) hold the
+# scale-2000 fixture at a 5s scrape, but not a larger E2E_SCALE.
+limits:
+  ingestion_rate: 500000
+  ingestion_burst_size: 5000000
+  max_global_series_per_user: 0
+
+# Tenant cardinality-on gets the cardinality API; cardinality-off keeps the
+# default (disabled).
+runtime_config:
+  file: /etc/mimir/runtime.yaml

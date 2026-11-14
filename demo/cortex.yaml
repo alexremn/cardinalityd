@@ -1,0 +1,70 @@
+# Cortex single binary (-target=all), blocks storage on the filesystem, for
+# the end-to-end tests. Based on
+# docs/configuration/single-process-config-blocks-local.yaml of v1.21.1;
+# auth stays at its default (on), so every request needs X-Scope-OrgID.
+server:
+  http_listen_port: 9009
+  log_level: warn
+  grpc_server_max_recv_msg_size: 104857600
+  grpc_server_max_send_msg_size: 104857600
+  grpc_server_max_concurrent_streams: 1000
+
+distributor:
+  shard_by_all_labels: true
+  pool:
+    health_check_ingesters: true
+
+ingester_client:
+  grpc_client_config:
+    max_recv_msg_size: 104857600
+    max_send_msg_size: 104857600
+    grpc_compression: gzip
+
+ingester:
+  lifecycler:
+    min_ready_duration: 0s
+    final_sleep: 0s
+    num_tokens: 512
+    ring:
+      kvstore:
+        store: inmemory
+      replication_factor: 1
+
+blocks_storage:
+  backend: filesystem
+  tsdb:
+    dir: /tmp/cortex/tsdb
+  bucket_store:
+    sync_dir: /tmp/cortex/tsdb-sync
+  filesystem:
+    dir: /tmp/cortex/data/tsdb
+
+compactor:
+  data_dir: /tmp/cortex/compactor
+  sharding_ring:
+    kvstore:
+      store: inmemory
+
+frontend_worker:
+  match_max_concurrent: true
+
+ruler_storage:
+  backend: local
+  local:
+    directory: /tmp/cortex/rules
+
+# -target=all includes the alertmanager, which refuses to start without a
+# store (the default backend is s3).
+alertmanager:
+  external_url: http://localhost/alertmanager
+alertmanager_storage:
+  backend: filesystem
+  filesystem:
+    dir: /tmp/cortex/alerts
+
+# The default ingestion rate (25 000 samples/s) holds the scale-2000 fixture
+# at a 5s scrape, but not a larger E2E_SCALE. The per-metric series cap
+# (50 000) stays at its default.
+limits:
+  ingestion_rate: 500000
+  ingestion_burst_size: 5000000

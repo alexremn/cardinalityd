@@ -21,6 +21,7 @@ import (
 	"github.com/alexremn/cardinalityd/internal/pricing"
 	"github.com/alexremn/cardinalityd/internal/report"
 	"github.com/alexremn/cardinalityd/internal/source"
+	"github.com/alexremn/cardinalityd/internal/source/otlp"
 	"github.com/alexremn/cardinalityd/internal/source/promapi"
 	"github.com/alexremn/cardinalityd/internal/source/scrape"
 )
@@ -90,8 +91,9 @@ func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 		PricingUpdated: catalog.Updated(),
 		Heuristics: heuristics.Options{
 			MinConfidence: o.minConfidence,
-			IgnoreLabels:  o.ignoreLabels,
+			IgnoreLabels:  o.heuristicIgnore(stats.ResourceLabels),
 		},
+		NoRelabel: o.source == sourceOTLP,
 		Warnings: o.warnings(runFacts{
 			explicit: explicit,
 			target:   target,
@@ -121,7 +123,8 @@ func (o *options) analyze(ctx context.Context, src source.Source, rules *attribu
 		MemoryLimit: limit,
 	})
 	var sink source.Sink = analyzer
-	if o.source == sourceScrape && len(o.metrics) > 0 {
+	// The API selects metrics server-side; the other sources read everything.
+	if o.source != sourcePromAPI && len(o.metrics) > 0 {
 		sink = newMetricFilter(analyzer, o.metrics)
 	}
 	stats, err := src.Stream(ctx, sink)
@@ -129,6 +132,11 @@ func (o *options) analyze(ctx context.Context, src source.Source, rules *attribu
 	case errors.Is(err, analyze.ErrMemoryLimit):
 		return stats, analyze.Snapshot{}, fmt.Errorf(
 			"%w; narrow the run with --metric or --limit, lower --exact-limit, or raise --memory-limit", err)
+	case errors.Is(err, otlp.ErrSeriesLimit):
+		// --metric does not help: the series are counted before it selects.
+		return stats, analyze.Snapshot{}, fmt.Errorf(
+			"%w; raise --memory-limit, of which each distinct series takes %d bytes, or narrow the input, "+
+				"for example with fewer exports or a filter processor in the Collector", err, otlp.BytesPerSeries)
 	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return stats, analyze.Snapshot{}, fmt.Errorf("stopped after --max-duration %s: %w", o.maxDuration, err)
 	case err != nil:
@@ -139,13 +147,16 @@ func (o *options) analyze(ctx context.Context, src source.Source, rules *attribu
 
 func (o *options) newSource(target string, client *http.Client, streams IO) (source.Source, error) {
 	userAgent := userAgentPrefix + buildinfo.Version
-	if o.source == sourceScrape {
+	switch o.source {
+	case sourceScrape:
 		return scrape.New(scrape.Options{
 			Target:     target,
 			HTTPClient: client,
 			Stdin:      streams.Stdin,
 			UserAgent:  userAgent,
 		})
+	case sourceOTLP:
+		return otlp.New(otlp.Options{Target: target, Stdin: streams.Stdin, MaxSeries: o.otlpMaxSeries()})
 	}
 	return promapi.New(promapi.Options{
 		BaseURL:            target,

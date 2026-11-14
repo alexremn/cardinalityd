@@ -1,0 +1,37 @@
+# The demo Prometheus as demo/e2e.sh runs it. Same scrape as prometheus.yml,
+# plus what the end-to-end tests of the other backends need: an external
+# label, without which the Thanos sidecar refuses to start, and remote write
+# to two Mimir tenants (with and without the cardinality API, see
+# mimir-runtime.yaml) and one Cortex tenant.
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+  external_labels:
+    prometheus: demo
+
+scrape_configs:
+  - job_name: fixture
+    static_configs:
+      - targets: ["target:8080"]
+
+remote_write:
+  - name: mimir-cardinality-on
+    url: http://mimir:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: cardinality-on
+    # The default of 1m would leave the metric types unknown for the first
+    # minute.
+    metadata_config:
+      send_interval: 5s
+  - name: mimir-cardinality-off
+    url: http://mimir:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: cardinality-off
+    metadata_config:
+      send_interval: 5s
+  - name: cortex
+    url: http://cortex:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: e2e
+    metadata_config:
+      send_interval: 5s

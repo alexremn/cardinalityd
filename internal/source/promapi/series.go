@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,42 @@ const (
 	// maxKeptWarnings bounds the warnings kept from one series response.
 	maxKeptWarnings = 10
 )
+
+// clampWarning is the warning Grafana Mimir adds when a per-tenant limit
+// lowered the requested one, as in "results may be truncated due to
+// querier.max-series-query-limit (requested limit: 1000002, enforced: 1000)".
+// It is sent whether or not anything was cut.
+var clampWarning = regexp.MustCompile(`may be truncated .*\benforced: (\d+)\)`)
+
+// cutFrom reports whether a server warning says results were cut, and from
+// how many results on that holds. A plain truncation warning holds at any
+// size. A clamp warning holds only for a response with as many results as
+// the enforced limit: with fewer, the server returned everything it had.
+func cutFrom(warning string) (from int, isCut bool) {
+	if !strings.Contains(warning, "truncated") {
+		return 0, false
+	}
+	m := clampWarning.FindStringSubmatch(warning)
+	if m == nil {
+		return 0, true
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, true
+	}
+	return n, true
+}
+
+// cutBy reports whether any of the warnings says a response of n results
+// was cut.
+func cutBy(warnings []string, n int) bool {
+	for _, w := range warnings {
+		if from, isCut := cutFrom(w); isCut && n >= from {
+			return true
+		}
+	}
+	return false
+}
 
 // seriesResult is what a series response says besides the series.
 type seriesResult struct {
@@ -52,6 +89,9 @@ func (s *Source) fetchSeries(ctx context.Context, w window, metric string, emit 
 		"start":   {w.start},
 		"end":     {w.end},
 		"limit":   {strconv.Itoa(min(maxSeries, math.MaxInt-1) + 1)},
+		// Thanos Query answers a timeout or an unavailable store with an
+		// empty success unless told otherwise; the others ignore it.
+		"partial_response": {"false"},
 	}
 	resp, err := s.client.do(ctx, http.MethodPost, s.client.endpoint(nil, "api", "v1", "series"), form)
 	if err != nil {
@@ -72,8 +112,16 @@ func (s *Source) fetchSeries(ctx context.Context, w window, metric string, emit 
 // bounded by one series however long the response is. It delivers at most
 // maxSeries series and stops reading as soon as it sees one more.
 func decodeSeries(r *boundedReader, metric string, maxSeries int, emit func(source.Series) error) (seriesResult, error) {
-	d := seriesDecoder{dec: json.NewDecoder(r), r: r, metric: metric, max: maxSeries, emit: emit}
+	d := seriesDecoder{dec: json.NewDecoder(r), r: r, metric: metric, max: maxSeries, emit: emit, cutAt: -1}
 	err := d.run()
+	// A cut a warning reports from a size on applies once the whole response
+	// is counted; the warnings may come before or after the data.
+	if !d.res.truncated && d.cutAt >= 0 && d.delivered+d.foreign >= d.cutAt {
+		d.res.truncated = true
+		if d.cutText != "" {
+			d.res.warnings = append(d.res.warnings, d.cutText)
+		}
+	}
 	// Neither cut may pass unnoticed: a server ignoring the matcher must not
 	// just make the metric look smaller.
 	if d.dropped > 0 {
@@ -93,6 +141,8 @@ type seriesDecoder struct {
 	delivered int
 	foreign   int // series of other metrics skipped
 	dropped   int // server warnings beyond maxKeptWarnings
+	cutAt     int // series count from which a warning reports a cut; -1 none
+	cutText   string
 	stopped   bool
 	emit      func(source.Series) error
 	env       apiEnvelope
@@ -158,9 +208,17 @@ func (d *seriesDecoder) warnings() error {
 			return fmt.Errorf("warning %d: %w", i, err)
 		}
 		d.r.reset()
+		from, isCut := cutFrom(w)
 		switch {
-		case strings.Contains(w, "truncated"):
-			d.res.truncated = true
+		case isCut && (d.cutAt < 0 || from < d.cutAt):
+			d.cutAt = from
+			// A plain truncation needs no explanation; a server-side cap
+			// below the requested limit does.
+			d.cutText = ""
+			if from > 0 {
+				d.cutText = sanitize(w)
+			}
+		case isCut:
 		case len(d.res.warnings) < maxKeptWarnings:
 			d.res.warnings = append(d.res.warnings, sanitize(w))
 		default:

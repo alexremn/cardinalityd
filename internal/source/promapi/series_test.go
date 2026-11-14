@@ -3,6 +3,7 @@ package promapi
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -106,6 +107,28 @@ func TestDecodeSeries(t *testing.T) {
 			want: []source.Series{m("a", "1")}},
 		{name: "unclosed object", body: `{"status":"success","data":[]`, wantErr: "unexpected"},
 		{name: "broken unknown value", body: `{"x":[1,}`, wantErr: "invalid character"},
+		{name: "a clamp with fewer series than enforced cut nothing",
+			body: `{"status":"success","data":[{"a":"1"},{"a":"2"}],"warnings":["` + clamp(3) + `"]}`,
+			want: []source.Series{m("a", "1"), m("a", "2")}},
+		{name: "a clamp with as many series as enforced may have cut",
+			body: `{"status":"success","data":[{"a":"1"},{"a":"2"}],"warnings":["` + clamp(2) + `"]}`,
+			want: []source.Series{m("a", "1"), m("a", "2")}, truncated: true, warnings: []string{clamp(2)}},
+		{name: "a clamp before the data",
+			body: `{"warnings":["` + clamp(2) + `","x"],"status":"success","data":[{"a":"1"},{"a":"2"}]}`,
+			want: []source.Series{m("a", "1"), m("a", "2")}, truncated: true, warnings: []string{"x", clamp(2)}},
+		{name: "series of other metrics count toward the clamp",
+			body: `{"status":"success","data":[{"a":"1"},{"__name__":"o"}],"warnings":["` + clamp(2) + `"]}`,
+			want: []source.Series{m("a", "1")}, truncated: true,
+			warnings: []string{clamp(2), "1 series of other metrics in the response were ignored"}},
+		{name: "the lowest clamp counts",
+			body: `{"status":"success","data":[{"a":"1"},{"a":"2"}],"warnings":["` + clamp(5) + `","` + clamp(2) + `","` + clamp(9) + `"]}`,
+			want: []source.Series{m("a", "1"), m("a", "2")}, truncated: true, warnings: []string{clamp(2)}},
+		{name: "a plain truncation wins over a clamp",
+			body: `{"status":"success","data":[{"a":"1"}],"warnings":["` + clamp(5) + `","results truncated due to limit"]}`,
+			want: []source.Series{m("a", "1")}, truncated: true},
+		{name: "an unreadable enforced limit counts as a cut",
+			body: `{"status":"success","data":[{"a":"1"}],"warnings":["results may be truncated due to x (requested limit: 0, enforced: 99999999999999999999)"]}`,
+			want: []source.Series{m("a", "1")}, truncated: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -132,6 +155,32 @@ func TestDecodeSeries(t *testing.T) {
 				t.Errorf("result = %+v; want truncated %v warnings %q", res, tt.truncated, tt.warnings)
 			}
 		})
+	}
+}
+
+// clamp is Grafana Mimir's warning for a per-tenant series cap of n.
+func clamp(n int) string {
+	return "results may be truncated due to querier.max-series-query-limit (requested limit: 1000002, enforced: " + strconv.Itoa(n) + ")"
+}
+
+func TestCutBy(t *testing.T) {
+	tests := []struct {
+		warnings []string
+		n        int
+		want     bool
+	}{
+		{nil, 100, false},
+		{[]string{"slow query"}, 100, false},
+		{[]string{"results truncated due to limit"}, 0, true},
+		{[]string{clamp(100)}, 99, false},
+		{[]string{clamp(100)}, 100, true},
+		{[]string{"x", clamp(100), "y"}, 101, true},
+		{[]string{"results may be truncated due to querier.max-label-values-limit (requested limit: 501, enforced: 100)"}, 20, false},
+	}
+	for _, tt := range tests {
+		if got := cutBy(tt.warnings, tt.n); got != tt.want {
+			t.Errorf("cutBy(%q, %d) = %v; want %v", tt.warnings, tt.n, got, tt.want)
+		}
 	}
 }
 

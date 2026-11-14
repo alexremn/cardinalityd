@@ -150,6 +150,11 @@ type Stats struct {
 	// MetricTypes maps a metric name, as in Series.Metric, to its type. A
 	// metric of unknown type has no entry; nil when the source knows no types.
 	MetricTypes map[string]string
+	// ResourceLabels names the labels that describe the entity producing a
+	// series (OpenTelemetry resource attributes and scope) rather than a
+	// dimension its instrumentation chose. Sorted; nil when the source cannot
+	// tell.
+	ResourceLabels []string
 	// Warnings are non-fatal problems worth showing to the user.
 	Warnings []string
 }

@@ -1,0 +1,26 @@
+# OpenTelemetry Collector for the demo and end-to-end run: scrapes the
+# fixture target like Prometheus does and writes what it receives as OTLP
+# JSON, one ExportMetricsServiceRequest per line, for
+# `cardinalityd analyze --source otlp`.
+receivers:
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: fixture
+          scrape_interval: 5s
+          scrape_timeout: 4s
+          static_configs:
+            - targets: ["target:8080"]
+
+exporters:
+  file:
+    path: /otlp/metrics.jsonl
+    # format: json is the default; proto and compression are not readable by
+    # cardinalityd.
+    flush_interval: 1s
+
+service:
+  pipelines:
+    metrics:
+      receivers: [prometheus]
+      exporters: [file]

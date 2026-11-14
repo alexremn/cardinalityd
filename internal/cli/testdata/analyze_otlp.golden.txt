@@ -1,0 +1,209 @@
+Source:   otlp ../source/otlp/testdata/collector.jsonl
+Series:   274 total, 274 analyzed in 17 metrics
+Cost:     $0.02/month estimated for the analyzed series (selfhosted, price data of 2026-11-14)
+Findings: 7
+
+#1 fixture_http_requests_total (counter)  120 series (43.8%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+handler                     6     120     0.37  /api/v1/orders (20), /api/v1/products (20), /api/v1/search (20), …
+code                        5     120     0.34  200 (24), 201 (24), 400 (24), …
+method                      4     120     0.29  DELETE (30), GET (30), POST (30), …
+otel.scope.name             1     120     0.00  github.com/open-telemet… (120)
+otel.scope.version          1     120     0.00  0.165.0 (120)
+server.address              1     120     0.00  target (120)
+server.port                 1     120     0.00  8080 (120)
+service.instance.id         1     120     0.00  target:8080 (120)
+service.name                1     120     0.00  fixture (120)
+url.scheme                  1     120     0.00  http (120)
+
+#2 fixture_cpu_seconds_total (counter)  64 series (23.4%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+cpu                        16      64     0.67  0 (4), 1 (4), 10 (4), …
+mode                        4      64     0.33  idle (16), iowait (16), system (16), …
+otel.scope.name             1      64     0.00  github.com/open-telemet… (64)
+otel.scope.version          1      64     0.00  0.165.0 (64)
+server.address              1      64     0.00  target (64)
+server.port                 1      64     0.00  8080 (64)
+service.instance.id         1      64     0.00  target:8080 (64)
+service.name                1      64     0.00  fixture (64)
+url.scheme                  1      64     0.00  http (64)
+
+#3 fixture_hex_spans_total (counter)  10 series (3.6%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+trace_id                   10      10     1.00  017375679d6bb9ea5bd324d… (1), 1c234b16abbb197edd0e7d7… (1), 219253066b2383ecffeb99d… (1), …
+env                         3      10     0.47  prod (4), dev (3), staging (3)
+otel.scope.name             1      10     0.00  github.com/open-telemet… (10)
+otel.scope.version          1      10     0.00  0.165.0 (10)
+server.address              1      10     0.00  target (10)
+server.port                 1      10     0.00  8080 (10)
+service.instance.id         1      10     0.00  target:8080 (10)
+service.name                1      10     0.00  fixture (10)
+url.scheme                  1      10     0.00  http (10)
+
+#4 fixture_ip_connections (gauge)  10 series (3.6%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+client_ip                  10      10     1.00  115.31.0.140 (1), 147.24.114.238 (1), 149.140.10.26 (1), …
+env                         3      10     0.47  prod (4), dev (3), staging (3)
+otel.scope.name             1      10     0.00  github.com/open-telemet… (10)
+otel.scope.version          1      10     0.00  0.165.0 (10)
+server.address              1      10     0.00  target (10)
+server.port                 1      10     0.00  8080 (10)
+service.instance.id         1      10     0.00  target:8080 (10)
+service.name                1      10     0.00  fixture (10)
+url.scheme                  1      10     0.00  http (10)
+
+#5 fixture_numeric_orders_total (counter)  10 series (3.6%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+order_id                   10      10     1.00  163862 (1), 219354621 (1), 39061 (1), …
+env                         3      10     0.47  prod (4), dev (3), staging (3)
+otel.scope.name             1      10     0.00  github.com/open-telemet… (10)
+otel.scope.version          1      10     0.00  0.165.0 (10)
+server.address              1      10     0.00  target (10)
+server.port                 1      10     0.00  8080 (10)
+service.instance.id         1      10     0.00  target:8080 (10)
+service.name                1      10     0.00  fixture (10)
+url.scheme                  1      10     0.00  http (10)
+
+#6 fixture_path_requests_total (counter)  10 series (3.6%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+path                       10      10     1.00  /api/users/136893/orders (1), /api/users/46089/orders (1), /api/users/4937536/orde… (1), …
+env                         3      10     0.47  prod (4), dev (3), staging (3)
+otel.scope.name             1      10     0.00  github.com/open-telemet… (10)
+otel.scope.version          1      10     0.00  0.165.0 (10)
+server.address              1      10     0.00  target (10)
+server.port                 1      10     0.00  8080 (10)
+service.instance.id         1      10     0.00  target:8080 (10)
+service.name                1      10     0.00  fixture (10)
+url.scheme                  1      10     0.00  http (10)
+
+#7 fixture_pod_restarts_total (counter)  10 series (3.6%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+pod                        10      10     1.00  checkout-zvkk76fkj-wlqrc (1), frontend-652zvt9nq-fxblw (1), frontend-ggnh4kxwc-hvdl4 (1), …
+env                         3      10     0.47  prod (4), dev (3), staging (3)
+otel.scope.name             1      10     0.00  github.com/open-telemet… (10)
+otel.scope.version          1      10     0.00  0.165.0 (10)
+server.address              1      10     0.00  target (10)
+server.port                 1      10     0.00  8080 (10)
+service.instance.id         1      10     0.00  target:8080 (10)
+service.name                1      10     0.00  fixture (10)
+url.scheme                  1      10     0.00  http (10)
+
+#8 fixture_timestamp_events_total (counter)  10 series (3.6%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+started_at                 10      10     1.00  2020-08-03T00:43:19Z (1), 2021-05-20T01:48:58Z (1), 2022-11-29T01:41:10Z (1), …
+env                         3      10     0.47  prod (4), dev (3), staging (3)
+otel.scope.name             1      10     0.00  github.com/open-telemet… (10)
+otel.scope.version          1      10     0.00  0.165.0 (10)
+server.address              1      10     0.00  target (10)
+server.port                 1      10     0.00  8080 (10)
+service.instance.id         1      10     0.00  target:8080 (10)
+service.name                1      10     0.00  fixture (10)
+url.scheme                  1      10     0.00  http (10)
+
+#9 fixture_uuid_requests_total (counter)  10 series (3.6%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+request_id                 10      10     1.00  18c99379-ecb4-4bd0-8655… (1), 56cb2c1c-57d7-426c-9876… (1), 6b321f8c-89f7-4227-895b… (1), …
+env                         3      10     0.47  prod (4), dev (3), staging (3)
+otel.scope.name             1      10     0.00  github.com/open-telemet… (10)
+otel.scope.version          1      10     0.00  0.165.0 (10)
+server.address              1      10     0.00  target (10)
+server.port                 1      10     0.00  8080 (10)
+service.instance.id         1      10     0.00  target:8080 (10)
+service.name                1      10     0.00  fixture (10)
+url.scheme                  1      10     0.00  http (10)
+
+#10 fixture_queue_depth (gauge)  8 series (2.9%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+queue                       8       8     1.00  billing (1), emails (1), exports (1), …
+otel.scope.name             1       8     0.00  github.com/open-telemet… (8)
+otel.scope.version          1       8     0.00  0.165.0 (8)
+server.address              1       8     0.00  target (8)
+server.port                 1       8     0.00  8080 (8)
+service.instance.id         1       8     0.00  target:8080 (8)
+service.name                1       8     0.00  fixture (8)
+url.scheme                  1       8     0.00  http (8)
+
+#11 fixture_request_duration_seconds (histogram)  6 series (2.2%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+handler                     6       6     1.00  /api/v1/orders (1), /api/v1/products (1), /api/v1/search (1), …
+otel.scope.name             1       6     0.00  github.com/open-telemet… (6)
+otel.scope.version          1       6     0.00  0.165.0 (6)
+server.address              1       6     0.00  target (6)
+server.port                 1       6     0.00  8080 (6)
+service.instance.id         1       6     0.00  target:8080 (6)
+service.name                1       6     0.00  fixture (6)
+url.scheme                  1       6     0.00  http (6)
+
+#12 fixture_build_info (gauge)  1 series (0.4%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+goversion                   1       1     0.00  go1.26.7 (1)
+otel.scope.name             1       1     0.00  github.com/open-telemet… (1)
+otel.scope.version          1       1     0.00  0.165.0 (1)
+server.address              1       1     0.00  target (1)
+server.port                 1       1     0.00  8080 (1)
+service.instance.id         1       1     0.00  target:8080 (1)
+service.name                1       1     0.00  fixture (1)
+url.scheme                  1       1     0.00  http (1)
+version                     1       1     0.00  1.4.2 (1)
+
+#13 scrape_duration_seconds (gauge)  1 series (0.4%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+otel.scope.name             1       1     0.00  github.com/open-telemet… (1)
+otel.scope.version          1       1     0.00  0.165.0 (1)
+server.address              1       1     0.00  target (1)
+server.port                 1       1     0.00  8080 (1)
+service.instance.id         1       1     0.00  target:8080 (1)
+service.name                1       1     0.00  fixture (1)
+url.scheme                  1       1     0.00  http (1)
+
+#14 scrape_samples_post_metric_relabeling (gauge)  1 series (0.4%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+otel.scope.name             1       1     0.00  github.com/open-telemet… (1)
+otel.scope.version          1       1     0.00  0.165.0 (1)
+server.address              1       1     0.00  target (1)
+server.port                 1       1     0.00  8080 (1)
+service.instance.id         1       1     0.00  target:8080 (1)
+service.name                1       1     0.00  fixture (1)
+url.scheme                  1       1     0.00  http (1)
+
+#15 scrape_samples_scraped (gauge)  1 series (0.4%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+otel.scope.name             1       1     0.00  github.com/open-telemet… (1)
+otel.scope.version          1       1     0.00  0.165.0 (1)
+server.address              1       1     0.00  target (1)
+server.port                 1       1     0.00  8080 (1)
+service.instance.id         1       1     0.00  target:8080 (1)
+service.name                1       1     0.00  fixture (1)
+url.scheme                  1       1     0.00  http (1)
+
+#16 scrape_series_added (gauge)  1 series (0.4%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+otel.scope.name             1       1     0.00  github.com/open-telemet… (1)
+otel.scope.version          1       1     0.00  0.165.0 (1)
+server.address              1       1     0.00  target (1)
+server.port                 1       1     0.00  8080 (1)
+service.instance.id         1       1     0.00  target:8080 (1)
+service.name                1       1     0.00  fixture (1)
+url.scheme                  1       1     0.00  http (1)
+
+#17 up (gauge)  1 series (0.4%)  <$0.01/month
+LABEL                DISTINCT  SERIES  ENTROPY  TOP VALUES
+otel.scope.name             1       1     0.00  github.com/open-telemet… (1)
+otel.scope.version          1       1     0.00  0.165.0 (1)
+server.address              1       1     0.00  target (1)
+server.port                 1       1     0.00  8080 (1)
+service.instance.id         1       1     0.00  target:8080 (1)
+service.name                1       1     0.00  fixture (1)
+url.scheme                  1       1     0.00  http (1)
+
+FINDINGS
+METRIC                          LABEL       FINDING       CONFIDENCE  DISTINCT  EXAMPLE                               FIX
+fixture_uuid_requests_total     request_id  uuid                 81%        10  18c99379-ecb4-4bd0-8655-f7e70ae1ebb0  drop-label
+fixture_pod_restarts_total      pod         pod-suffix           77%        10  checkout-zvkk76fkj-wlqrc              drop-label
+fixture_timestamp_events_total  started_at  timestamp            77%        10  2020-08-03T00:43:19Z                  drop-label
+fixture_hex_spans_total         trace_id    hex-id               73%        10  017375679d6bb9ea5bd324dc0cc2cafe      drop-label
+fixture_ip_connections          client_ip   ip-address           73%        10  115.31.0.140                          drop-label
+fixture_path_requests_total     path        path-with-id         73%        10  /api/users/136893/orders              normalize-label
+fixture_numeric_orders_total    order_id    numeric-id           64%        10  163862                                drop-label
+
+What to change for each finding is in --format json, under suggested_fix.recommendation.

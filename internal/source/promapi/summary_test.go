@@ -91,10 +91,10 @@ func TestStream_VictoriaMetricsExactRequests(t *testing.T) {
 	want := []struct{ path, query string }{
 		{"/vm/api/v1/status/buildinfo", ""},
 		{"/vm/api/v1/status/tsdb", "limit=10&topN=10"},
-		{"/vm/api/v1/metadata", "limit=10000&limit_per_metric=1"},
+		{"/vm/api/v1/metadata", "limit=10000"},
 		{"/vm/api/v1/status/tsdb", "match%5B%5D=" + escQ(sel) + "&topN=150"},
 		{"/vm/api/v1/status/tsdb", "focusLabel=code&match%5B%5D=" + escQ(sel) + "&topN=150"},
-		{"/vm/api/v1/label/code/values", "end=" + endUnix + "&limit=7&match%5B%5D=" + escQ(sel) + "&start=" + startUnix},
+		{"/vm/api/v1/label/code/values", "end=" + endUnix + "&limit=7&match%5B%5D=" + escQ(sel) + "&partial_response=false&start=" + startUnix},
 	}
 	reqs := f.requests()
 	if len(reqs) < len(want) {

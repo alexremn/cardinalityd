@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,12 +94,14 @@ func newRoot(streams IO) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "cardinalityd",
 		Short: "Find the metrics and labels that drive time series cardinality",
-		Long: `cardinalityd analyses the cardinality of Prometheus and OpenMetrics metrics.
+		Long: `cardinalityd analyses the cardinality of Prometheus, OpenMetrics and
+OpenTelemetry metrics.
 
-It reads series from a scraped exposition endpoint or from the HTTP API of a
-Prometheus-compatible backend, and reports per metric: series, labels,
-distinct values, top values and entropy per label, an estimated cost, and
-labels whose values look unbounded.`,
+It reads series from a scraped exposition endpoint, from the HTTP API of a
+Prometheus-compatible backend, or from an OTLP JSON file such as the
+OpenTelemetry Collector's file exporter writes, and reports per metric:
+series, labels, distinct values, top values and entropy per label, an
+estimated cost, and labels whose values look unbounded.`,
 		Version:       buildinfo.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -156,13 +159,21 @@ const sourceExamples = `  # A /metrics endpoint, a file, or stdin
   cardinalityd %[1]s --source scrape --target http://localhost:9100/metrics
   curl -s http://localhost:9100/metrics | cardinalityd %[1]s --source scrape --target -
 
-  # A Prometheus or VictoriaMetrics server
-  cardinalityd %[1]s --source prom-api --target http://localhost:9090`
+  # Prometheus, Thanos Query or VictoriaMetrics
+  cardinalityd %[1]s --source prom-api --target http://localhost:9090
+
+  # Grafana Mimir or Cortex: a tenant, and on a backend that cannot rank
+  # metrics by size, --metric or --limit 0
+  cardinalityd %[1]s --source prom-api --target http://mimir:9009/prometheus --header "X-Scope-OrgID: team-a"
+  cardinalityd %[1]s --source prom-api --target http://cortex:9009/prometheus --header "X-Scope-OrgID: team-a" --limit 0
+
+  # OpenTelemetry metrics, as the Collector's file exporter writes them
+  cardinalityd %[1]s --source otlp --target metrics.jsonl`
 
 func newAnalyze(streams IO) *cobra.Command {
 	o := &options{}
 	cmd := &cobra.Command{
-		Use:     "analyze --source scrape|prom-api --target TARGET",
+		Use:     "analyze --source scrape|prom-api|otlp --target TARGET",
 		Short:   "Report series, labels, distinct values, top values and entropy per metric",
 		Example: fmt.Sprintf(sourceExamples, "analyze"),
 		Args:    usageArgs(cobra.NoArgs),
@@ -185,7 +196,7 @@ func newAnalyze(streams IO) *cobra.Command {
 func newTop(streams IO) *cobra.Command {
 	o := &options{}
 	cmd := &cobra.Command{
-		Use:     "top --source scrape|prom-api --target TARGET",
+		Use:     "top --source scrape|prom-api|otlp --target TARGET",
 		Short:   "Rank the worst offenders by series and estimated cost",
 		Example: fmt.Sprintf(sourceExamples, "top"),
 		Args:    usageArgs(cobra.NoArgs),
@@ -206,7 +217,7 @@ func newTop(streams IO) *cobra.Command {
 }
 
 func newFix(streams IO) *cobra.Command {
-	o := &options{format: formatTable}
+	o := &options{format: formatTable, printsRelabel: true}
 	cmd := &cobra.Command{
 		Use:   "fix METRIC --source scrape|prom-api --target TARGET",
 		Short: "Suggest relabel configuration for the findings on one metric",
@@ -215,7 +226,11 @@ with the alternatives commented out.
 
 Read the caveats in the output: removing or rewriting a label merges series,
 and Prometheus does not aggregate merged samples. The findings and their fixes
-are also part of 'analyze --format json'.`,
+are also part of 'analyze --format json'.
+
+Relabel rules are Prometheus configuration, so fix does not take --source
+otlp; 'analyze --source otlp --format json' has each finding's
+recommendation.`,
 		Example: `  cardinalityd fix http_requests_total --source prom-api --target http://localhost:9090`,
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -228,7 +243,7 @@ are also part of 'analyze --format json'.`,
 			if err != nil {
 				return err
 			}
-			warnings := r.Warnings
+			warnings := slices.Clone(r.Warnings)
 			if len(r.Metrics) == 1 && !r.Metrics[0].Complete {
 				warnings = append(warnings, fmt.Sprintf(
 					"metric %q is incomplete: only part of its series was analysed, so findings may be missing", metric))

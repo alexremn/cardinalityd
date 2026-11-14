@@ -211,6 +211,66 @@ func TestBuild_FindingsHonourHeuristicOptions(t *testing.T) {
 	}
 }
 
+func TestBuild_NoRelabelKeepsTheAdviceAndDropsTheRules(t *testing.T) {
+	in := input()
+	in.SourceType = "otlp"
+	in.NoRelabel = true
+
+	r := Build(in)
+
+	if len(r.Findings) != 1 {
+		t.Fatalf("findings = %+v", r.Findings)
+	}
+	fix := r.Findings[0].SuggestedFix
+	if fix.Options == nil || len(fix.Options) != 0 {
+		t.Errorf("options = %#v, want an empty array", fix.Options)
+	}
+	if fix.Action != string(heuristics.ActionDropLabel) || fix.Recommendation == "" {
+		t.Errorf("fix = %+v, want the action and the recommendation kept", fix)
+	}
+	var buf bytes.Buffer
+	if err := output.WriteJSON(&buf, r); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(buf.Bytes(), []byte(`"options": []`)) {
+		t.Errorf("JSON lacks an empty options array:\n%s", buf.Bytes())
+	}
+	validate(t, buf.Bytes())
+}
+
+func TestSchema_RelabelRulesOnlyForPrometheusSources(t *testing.T) {
+	in := input()
+	in.SourceType = "otlp"
+	var buf bytes.Buffer
+	if err := output.WriteJSON(&buf, Build(in)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := validateErr(t, buf.Bytes()); err == nil {
+		t.Error("schema accepted relabel rules on an otlp report")
+	}
+}
+
+func TestTables_WithoutRelabelRulesPointToTheRecommendations(t *testing.T) {
+	in := input()
+	in.NoRelabel = true
+	r := Build(in)
+
+	for name, write := range map[string]func(*bytes.Buffer) error{
+		"analyze": func(b *bytes.Buffer) error { return WriteAnalyze(b, r, 0) },
+		"top":     func(b *bytes.Buffer) error { return WriteTop(b, r, 0) },
+	} {
+		var buf bytes.Buffer
+		if err := write(&buf); err != nil {
+			t.Fatal(err)
+		}
+		out := buf.String()
+		if strings.Contains(out, "cardinalityd fix") || !strings.Contains(out, "suggested_fix.recommendation") {
+			t.Errorf("%s: footer must point to the recommendations, not to fix:\n%s", name, out)
+		}
+	}
+}
+
 func TestBuild_Owners(t *testing.T) {
 	r := Build(input())
 

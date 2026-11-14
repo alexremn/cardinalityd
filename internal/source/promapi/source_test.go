@@ -124,7 +124,7 @@ func TestStream_PrometheusExactRequests(t *testing.T) {
 	wantGets := []struct{ path, query string }{
 		{"/prom/api/v1/status/buildinfo", ""},
 		{"/prom/api/v1/status/tsdb", "limit=1&topN=1"},
-		{"/prom/api/v1/metadata", "limit=10000&limit_per_metric=1"},
+		{"/prom/api/v1/metadata", "limit=10000"},
 	}
 	for i, w := range wantGets {
 		r := reqs[i]
@@ -138,6 +138,8 @@ func TestStream_PrometheusExactRequests(t *testing.T) {
 		"start":   {startUnix},
 		"end":     {endUnix},
 		"limit":   {"1000001"},
+		// Thanos needs it; every other backend was seen to ignore it.
+		"partial_response": {"false"},
 	}
 	if series.Method != http.MethodPost || series.EscapedPath != "/prom/api/v1/series" ||
 		len(series.Query) != 0 || series.Form.Encode() != wantForm.Encode() {

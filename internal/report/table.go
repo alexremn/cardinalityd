@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -231,7 +232,11 @@ func writeFooter(w io.Writer, r Report) error {
 		if err := t.Write(w); err != nil {
 			return err
 		}
-		fmt.Fprintln(w, "\nRun `cardinalityd fix <metric>` with the same source flags for relabel configuration.")
+		if hasRelabel(r.Findings) {
+			fmt.Fprintln(w, "\nRun `cardinalityd fix <metric>` with the same source flags for relabel configuration.")
+		} else {
+			fmt.Fprintln(w, "\nWhat to change for each finding is in --format json, under suggested_fix.recommendation.")
+		}
 	}
 	if len(r.Warnings) > 0 {
 		fmt.Fprintln(w, "\nWARNINGS")
@@ -240,6 +245,12 @@ func writeFooter(w io.Writer, r Report) error {
 		}
 	}
 	return nil
+}
+
+// hasRelabel reports whether any finding comes with relabel rules, which
+// is when `cardinalityd fix` has something to print.
+func hasRelabel(findings []Finding) bool {
+	return slices.ContainsFunc(findings, func(f Finding) bool { return len(f.SuggestedFix.Options) > 0 })
 }
 
 // wholePercent renders a confidence, which carries two decimals, as a whole

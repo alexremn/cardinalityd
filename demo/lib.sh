@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Shared by demo.sh and e2e.sh: bring the stack up with a generated fixture,
-# wait until both backends hold it, and always tear it down.
+# wait until both backends hold it and the Collector has written it, and
+# always tear it down.
 
 set -euo pipefail
 
@@ -72,6 +73,16 @@ victoriametrics_has_fixture() {
   [ -n "$got" ] && [ "$got" -ge "$want" ]
 }
 
+# otlp_has_exports succeeds once the Collector has written two complete
+# exports, one per line.
+otlp_has_exports() {
+  local file="$WORK_DIR/otlp/metrics.jsonl"
+  [ -f "$file" ] && [ "$(wc -l <"$file")" -ge 2 ]
+}
+
+# stack_up [service...] starts the demo stack, plus the given services, and
+# waits until Prometheus and VictoriaMetrics hold the fixture and the
+# Collector has written it.
 stack_up() {
   stack_down
   generate_fixture
@@ -81,8 +92,12 @@ stack_up() {
     echo "could not read the series count from $WORK_DIR/truth.json" >&2
     return 1
   fi
+  # The Collector runs as uid 10001 and writes into this bind mount.
+  rm -rf "$WORK_DIR/otlp"
+  mkdir -p "$WORK_DIR/otlp"
+  chmod 777 "$WORK_DIR/otlp"
 
-  compose up -d --wait target prometheus victoriametrics
+  compose up -d --wait target prometheus victoriametrics otelcol "$@"
 
   # VictoriaMetrics gets the same exposition by import, so both backends
   # hold identical series.
@@ -92,4 +107,8 @@ stack_up() {
 
   wait_for "Prometheus to scrape $want series" 90 prometheus_has_fixture "$want"
   wait_for "VictoriaMetrics to index $want series" 90 victoriametrics_has_fixture "$want"
+  wait_for "the Collector to write two exports" 90 otlp_has_exports
+  # Stopping the Collector flushes and closes the file, so nothing reads an
+  # export cut off in the middle of a line.
+  compose stop otelcol >/dev/null
 }

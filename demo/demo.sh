@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Demo: analyse a generated fixture three ways — by scraping it, through a
-# real Prometheus, and through a real VictoriaMetrics.
+# Demo: analyse a generated fixture four ways — by scraping it, through a
+# real Prometheus, through a real VictoriaMetrics, and from the OTLP file a
+# real OpenTelemetry Collector wrote while scraping it.
 #
 # Usage: demo/demo.sh        (or: make demo)
 #   KEEP=1 demo/demo.sh      leave the stack running; stop it with: make demo-down
@@ -33,7 +34,7 @@ step() {
   compose --profile tool run --rm -T cardinalityd "$@"
 }
 
-echo "Starting Prometheus, VictoriaMetrics and a fixture target (scale $SCALE)…"
+echo "Starting Prometheus, VictoriaMetrics, an OpenTelemetry Collector and a fixture target (scale $SCALE)…"
 stack_up
 
 step top --source scrape --target http://target:8080/metrics --limit 8
@@ -41,3 +42,4 @@ step top --source prom-api --target http://prometheus:9090 --limit 8 \
   --pricing grafana-cloud --teams /etc/cardinalityd/teams.yaml
 step analyze --source prom-api --target http://victoriametrics:8428 --limit 3
 step fix fixture_path_requests_total --source prom-api --target http://prometheus:9090
+step top --source otlp --target /otlp/metrics.jsonl --limit 8

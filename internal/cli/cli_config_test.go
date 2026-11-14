@@ -5,11 +5,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/alexremn/cardinalityd/internal/analyze"
 	"github.com/alexremn/cardinalityd/internal/config"
 	"github.com/alexremn/cardinalityd/internal/report"
+	"github.com/alexremn/cardinalityd/internal/source"
+	"github.com/alexremn/cardinalityd/internal/source/promapi"
 )
 
 func TestCredentials(t *testing.T) {
@@ -178,6 +182,38 @@ func TestFlagsWithoutEffectAreReported(t *testing.T) {
 				if !strings.Contains(strings.Join(r.Warnings, "\n"), want) {
 					t.Errorf("warnings %q lack %q", r.Warnings, want)
 				}
+			}
+		})
+	}
+}
+
+func TestFlagsWithoutEffectOnServerSideSummaries(t *testing.T) {
+	summarised := analyze.Snapshot{Metrics: []analyze.MetricStats{{Name: "a", Summarized: true}, {Name: "b"}}}
+	streamed := analyze.Snapshot{Metrics: []analyze.MetricStats{{Name: "a"}}}
+	explicit := map[string]bool{"lookback": true, "max-series-per-metric": true}
+	tests := []struct {
+		name     string
+		backend  string
+		snapshot analyze.Snapshot
+		want     []string
+	}{
+		{"Mimir's cardinality API", promapi.BackendMimir, summarised, []string{
+			"--max-series-per-metric has no effect on metrics the backend summarised server-side " +
+				"(Grafana Mimir's cardinality API counts the series active in its ingesters, without a time window)",
+			"--lookback has no effect on metrics the backend summarised server-side " +
+				"(Grafana Mimir's cardinality API counts the series active in its ingesters, without a time window)",
+		}},
+		{"Mimir without it streams series", promapi.BackendMimir, streamed, nil},
+		{"Prometheus", promapi.BackendPrometheus, streamed, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			o := &options{source: sourcePromAPI}
+
+			got := o.ineffectiveFlags(runFacts{explicit: explicit, stats: source.Stats{Backend: tt.backend}, snapshot: tt.snapshot})
+
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("warnings = %q, want %q", got, tt.want)
 			}
 		})
 	}

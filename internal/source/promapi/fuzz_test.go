@@ -2,6 +2,7 @@ package promapi
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/alexremn/cardinalityd/internal/source"
@@ -16,6 +17,8 @@ func FuzzSeriesStream(f *testing.F) {
 		`{"status":"success","data":[{"a":"1","a":"2","__name__":"m","__name__":"x","b":""}]}`,
 		`{"status":"error","errorType":"bad_data","error":"boom"}`,
 		`{"status":"success","data":[{"a":"1"},`,
+		`{"status":"success","data":[{"a":"1"},{"a":"2"}],"warnings":["` + clamp(2) + `"]}`,
+		`{"warnings":["` + clamp(9) + `","results truncated due to limit"],"status":"success","data":[{"a":"1"}]}`,
 		`[]`,
 		``,
 	} {
@@ -33,6 +36,37 @@ func FuzzSeriesStream(f *testing.F) {
 			checkSeries(t, s)
 			return nil
 		})
+	})
+}
+
+func FuzzMetadataStream(f *testing.F) {
+	for _, seed := range []string{
+		promMetadata,
+		vmMetadata,
+		`{"status":"success","data":{"m":[{"type":"counter"},{"type":"gauge"}],"m":[{"type":"counter"}],"x":[{"help":"h"}]}}`,
+		`{"data":{"m_total":null,"m":[]},"status":"success"}`,
+		`{"status":"error","errorType":"bad_data","error":"x"}`,
+		`{"status":"success","data":{"m":[{"type":"coun`,
+		`{"status":"success","data":{}}`,
+		``,
+	} {
+		f.Add([]byte(seed))
+	}
+	keep := candidateFamilies([]target{{name: "m"}, {name: "m_total"}})
+	f.Fuzz(func(t *testing.T, body []byte) {
+		r := newBoundedReader(bytes.NewReader(body), smallBodyLimit, maxValueBytes)
+		families, err := decodeMetadata(r, keep)
+		if err != nil && families != nil {
+			t.Fatalf("decodeMetadata returned families %v with error %v", families, err)
+		}
+		for family, typ := range families {
+			if !keep[family] {
+				t.Fatalf("family %q was retained but is not a candidate", family)
+			}
+			if typ != "" && !slices.Contains(metricTypeNames, typ) {
+				t.Fatalf("family %q has type %q, which is none of the seven", family, typ)
+			}
+		}
 	})
 }
 

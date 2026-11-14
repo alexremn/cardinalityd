@@ -1,0 +1,6 @@
+# Per-tenant overrides of demo/mimir.yaml. Every other tenant, among them
+# cardinality-off, keeps the default, which answers the cardinality API with
+# 400 "cardinality analysis is disabled for the tenant".
+overrides:
+  cardinality-on:
+    cardinality_analysis_enabled: true

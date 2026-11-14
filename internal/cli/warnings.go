@@ -68,6 +68,12 @@ func missingMetrics(requested []string, snapshot analyze.Snapshot) []string {
 	return missing
 }
 
+// summarized reports whether the backend delivered a server-side summary
+// for at least one metric instead of its series.
+func summarized(snapshot analyze.Snapshot) bool {
+	return slices.ContainsFunc(snapshot.Metrics, func(m analyze.MetricStats) bool { return m.Summarized })
+}
+
 // explainedBySource reports whether the source left a warning about the
 // metric, which it does when a request for it failed.
 func explainedBySource(metric string, stats source.Stats) bool {
@@ -117,8 +123,16 @@ func (o *options) ineffectiveFlags(f runFacts) []string {
 		if !isURL(f.target) {
 			warn(httpOnlyFlags, "on a file or stdin target")
 		}
+	case o.source == sourceOTLP:
+		warn(apiOnlyFlags, "with --source "+sourceOTLP)
+		warn(httpOnlyFlags, "on a file or stdin target")
 	case f.stats.Backend == promapi.BackendVictoriaMetrics:
 		warn(seriesOnlyFlags, "on VictoriaMetrics, which aggregates server-side over the current day")
+	case summarized(f.snapshot):
+		// Whether a backend summarises depends on how it is configured, not
+		// only on which backend it is: Mimir does only with its cardinality API.
+		warn(seriesOnlyFlags, "on metrics the backend summarised server-side "+
+			"(Grafana Mimir's cardinality API counts the series active in its ingesters, without a time window)")
 	}
 	if len(o.metrics) > 0 {
 		warn([]string{flagLimit}, "together with --metric")
