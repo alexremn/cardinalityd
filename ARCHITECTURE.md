@@ -79,9 +79,15 @@ counted sample. Against exact entropy on uniform, Zipf (s = 1.01–1.3) and
 two-tier distributions of up to five million series, the estimate was within
 0.72 %; a regression test pins those bounds.
 
-Memory is bounded by finishing a metric as soon as its source says the
+Memory is kept low by finishing a metric as soon as its source says the
 stream is over, so the API source holds accumulators for at most
-`--concurrency` metrics at a time.
+`--concurrency` metrics at a time. It is bounded by an estimate the analyzer
+keeps of everything it retains: past `--memory-limit` the run stops with an
+error instead of being killed by the system. The estimate is calibrated
+against measured heap growth in tests (within 0.93–1.43× on the shapes
+tried). Label values longer than 256 bytes are counted under a 200-byte
+prefix plus a hash of the whole value, so one label of SQL texts cannot hold
+hundreds of megabytes.
 
 ## Backends
 
@@ -106,17 +112,24 @@ shape of the TSDB-status response, not from build information
 Everything read from a network endpoint or a file is untrusted.
 
 - Response and file sizes are capped; exceeding a cap is an error, never a
-  silent truncation that would produce wrong counts.
+  silent truncation that would produce wrong counts. What the analysis
+  retains is capped too (`--memory-limit`), and the whole run by
+  `--max-duration`.
+- A partial result is never presented as complete: a metric that failed or
+  was cut stays in the report marked `complete: false`, estimates carry
+  their own flags, and everything else that makes a report less than it
+  looks is listed under `warnings`.
 - Label values and server messages are sanitised before they reach a
-  terminal (escape sequences, bidi overrides). JSON output is escaped by the
-  encoder.
+  terminal (escape sequences, bidi overrides). JSON output escapes every
+  non-printable character, including the ones the encoder leaves raw.
 - Generated relabel configuration is serialised by a YAML encoder; metric and
-  label names are regex- and `$`-escaped. Tests execute the generated rules
-  with Prometheus' own relabel code.
+  label names are regex- and `$`-escaped, and invisible characters are
+  written as escapes. Tests execute the generated rules with Prometheus' own
+  relabel code.
 - Credentials come from files or the environment, never from flags. The HTTP
   client refuses redirects to another host or scheme, so credentials cannot
   be forwarded. Targets are stored and printed without user info or query
-  string.
+  string, including targets that fail to parse.
 
 ## Dependencies
 

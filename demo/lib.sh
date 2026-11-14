@@ -13,7 +13,7 @@ GO_IMAGE="${GO_IMAGE:-golang:1.27.4-bookworm}"
 export E2E_SEED="$SEED" E2E_SCALE="$SCALE" GO_IMAGE
 
 compose() {
-  docker compose -f "$DEMO_DIR/docker-compose.yml" "$@"
+  docker compose --progress quiet -f "$DEMO_DIR/docker-compose.yml" "$@"
 }
 
 stack_down() {

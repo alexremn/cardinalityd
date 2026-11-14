@@ -1,9 +1,14 @@
 # cardinalityd — Phase 1 plan
 
-Status: **in execution**. The kickoff prompt asked to stop here for an OK; the
-owner's instruction for this run was to proceed autonomously, so every open
-question below carries the default that was taken. Each default is cheap to
-reverse; none of them is baked into the JSON contract except where stated.
+Status: **Phase 1 delivered.** The kickoff prompt asked to stop here for an
+OK; the owner's instruction for this run was to proceed autonomously, so
+every open question below carries the default that was taken. Each default
+is cheap to reverse; none of them is baked into the JSON contract except
+where stated.
+
+This document is the plan as written before coding, kept for its reasoning.
+Where the implementation moved on, section 7 says how; the README,
+ARCHITECTURE.md and docs/API_CALLS.md describe the tool as it is.
 
 ## 1. Scope
 
@@ -242,3 +247,38 @@ documented in `docs/API_CALLS.md`.
 | Q8 | Attribution with the summary strategy? | Not available (no per-series labels); a warning is emitted. |
 | Q9 | Metric type in the report? | Omitted in v1 (needs an extra metadata call on the API path). |
 | Q10 | `fix` output honesty | Dropping or normalising a label at scrape time merges series, and Prometheus does not aggregate merged samples. Suggestions therefore lead with the instrumentation fix and mark label-level relabeling as conditional. |
+
+## 7. What changed during implementation
+
+Decisions that differ from the sketches above, each forced by a measurement
+or a review finding:
+
+- **Sketch sizes.** Space-Saving has 16,384 counters and the bottom-k sample
+  4,096 counted values, not 1,024 and 256. The entropy formula sketched in
+  section 3 was off by up to 13 % at five million series; the estimator that
+  replaced it measured within 0.72 %.
+- **Heuristic gates.** Shape alone flagged `cluster_id` on every metric and
+  `revision` on every `*_build_info`. A label is now skipped when it has one
+  value, when it is a grouping dimension (under 100 values, each spanning 100
+  or more series), or on an `_info` metric with under 100 values; numeric
+  labels need an ID-like name with sparse values, or 1,000 distinct values;
+  confidence grows with the number of values seen.
+- **VictoriaMetrics calls.** One status call per metric usually suffices: the
+  response's label/value pairs already hold the distribution of every
+  low-cardinality label. `focusLabel` is used only for the labels they do
+  not cover.
+- **`--limit`.** It bounds the analysis for the API source only. A scrape is
+  always analysed in full and `--limit` shortens the view, so findings are
+  never cut along with the table.
+- **Exactness.** One `exact` flag became `distinct_values_exact` and
+  `distribution_exact`: VictoriaMetrics reports exact counts with a partial
+  distribution.
+- **Failure visibility.** A metric that fails or is cut stays in the report
+  as `complete: false`; a listed metric with no active series, the
+  10,000-metric cap, ignored flags and requested metrics that do not exist
+  are all reported.
+- **Bounds added.** `--memory-limit`, `--max-duration`, abbreviation of
+  label values over 256 bytes, de-duplication of repeated series in an
+  exposition, and a timeout that measures stalls rather than total body
+  time.
+- **Q9 (metric type)** stays open: the report has no metric type.
