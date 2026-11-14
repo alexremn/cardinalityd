@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 
@@ -204,7 +205,7 @@ func writeFooter(w io.Writer, r Report) error {
 			if len(f.Examples) > 0 {
 				example = f.Examples[0]
 			}
-			t.Row(f.Metric, f.Label, f.Name, output.Percent(f.Confidence),
+			t.Row(f.Metric, f.Label, f.Name, wholePercent(f.Confidence),
 				output.Count(f.DistinctValues), example, f.SuggestedFix.Action)
 		}
 		if err := t.Write(w); err != nil {
@@ -219,6 +220,12 @@ func writeFooter(w io.Writer, r Report) error {
 		}
 	}
 	return nil
+}
+
+// wholePercent renders a confidence, which carries two decimals, as a whole
+// percentage.
+func wholePercent(ratio float64) string {
+	return strconv.Itoa(int(math.Round(ratio*100))) + "%"
 }
 
 // name makes an untrusted string safe and short enough for a heading line.

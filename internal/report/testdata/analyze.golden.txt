@@ -17,7 +17,7 @@ queue  ~250,000     120     0.22  emails (60)
 
 FINDINGS
 METRIC              LABEL       FINDING  CONFIDENCE  DISTINCT  EXAMPLE                               FIX
-app_requests_total  request_id  uuid          95.0%     1,000  0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11  drop-label
+app_requests_total  request_id  uuid            95%     1,000  0b0d3c8e-1f6a-4a52-9d55-0c2f6f5b8a11  drop-label
 
 Run `cardinalityd fix <metric>` with the same source flags for relabel configuration.
 
