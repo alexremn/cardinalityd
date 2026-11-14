@@ -1,0 +1,225 @@
+package output
+
+import (
+	"bytes"
+	"errors"
+	"math"
+	"strings"
+	"testing"
+	"unicode"
+	"unicode/utf8"
+)
+
+const fffd = "\uFFFD"
+
+func TestSanitize(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"empty", "", ""},
+		{"plain ASCII with spaces", "hello world", "hello world"},
+		{"CSI colour sequence", "\x1b[31mred\x1b[0m", fffd + "[31mred" + fffd + "[0m"},
+		{"OSC 8 hyperlink", "\x1b]8;;http://evil/\x07click\x1b]8;;\x07", fffd + "]8;;http://evil/" + fffd + "click" + fffd + "]8;;" + fffd},
+		{"carriage return", "ok\rfake", "ok" + fffd + "fake"},
+		{"line feed", "a\nb", "a" + fffd + "b"},
+		{"tab", "a\tb", "a" + fffd + "b"},
+		{"NUL", "a\x00b", "a" + fffd + "b"},
+		{"DEL", "a\x7fb", "a" + fffd + "b"},
+		{"C1 CSI", "a\u009b2Jb", "a" + fffd + "2Jb"},
+		{"bidi override", "abc\u202Etxt.exe", "abc" + fffd + "txt.exe"},
+		{"bidi isolate", "a\u2066b\u2069", "a" + fffd + "b" + fffd},
+		{"zero-width joiner", "a\u200Db", "a" + fffd + "b"},
+		{"byte order mark", "\uFEFFa", fffd + "a"},
+		{"line separator", "a\u2028b", "a" + fffd + "b"},
+		{"invalid byte", "a\xffb", "a" + fffd + "b"},
+		{"truncated sequence", "a\xe2\x82b", "a" + fffd + fffd + "b"},
+		{"emoji kept", "ok 🎉", "ok 🎉"},
+		{"CJK kept", "日本語のテキスト", "日本語のテキスト"},
+		{"combining mark kept", "e\u0301", "e\u0301"},
+		{"valid replacement character kept", fffd, fffd},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Sanitize(tt.in); got != tt.want {
+				t.Errorf("Sanitize(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSanitize_CleanInputDoesNotAllocate(t *testing.T) {
+	clean := "a perfectly normal value 日本語 🎉"
+	var out string
+
+	allocs := testing.AllocsPerRun(100, func() { out = Sanitize(clean) })
+
+	if allocs != 0 {
+		t.Errorf("Sanitize allocated %v times on clean input", allocs)
+	}
+	if out != clean {
+		t.Errorf("Sanitize changed clean input to %q", out)
+	}
+}
+
+func TestTruncate(t *testing.T) {
+	tests := []struct {
+		in       string
+		maxRunes int
+		want     string
+	}{
+		{"hello", 10, "hello"},
+		{"hello", 5, "hello"},
+		{"hello", 4, "hel…"},
+		{"hello", 2, "h…"},
+		{"hello", 1, "…"},
+		{"h", 1, "h"},
+		{"hello", 0, ""},
+		{"hello", -3, ""},
+		{"", 3, ""},
+		{"日本語テキスト", 4, "日本語…"},
+		{"日本語", 3, "日本語"},
+		{"🎉🎉🎉", 2, "🎉…"},
+		{"héllo", 3, "hé…"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got := Truncate(tt.in, tt.maxRunes)
+
+			if got != tt.want {
+				t.Errorf("Truncate(%q, %d) = %q, want %q", tt.in, tt.maxRunes, got, tt.want)
+			}
+			if !utf8.ValidString(got) {
+				t.Errorf("Truncate(%q, %d) split a rune: %q", tt.in, tt.maxRunes, got)
+			}
+		})
+	}
+}
+
+func TestCount(t *testing.T) {
+	tests := []struct {
+		in   uint64
+		want string
+	}{
+		{0, "0"},
+		{7, "7"},
+		{999, "999"},
+		{1000, "1,000"},
+		{12345, "12,345"},
+		{999999, "999,999"},
+		{1234567, "1,234,567"},
+		{math.MaxUint64, "18,446,744,073,709,551,615"},
+	}
+	for _, tt := range tests {
+		if got := Count(tt.in); got != tt.want {
+			t.Errorf("Count(%d) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestUSD(t *testing.T) {
+	tests := []struct {
+		in   float64
+		want string
+	}{
+		{0, "$0.00"},
+		{math.Copysign(0, -1), "$0.00"},
+		{0.004, "<$0.01"},
+		{0.005, "<$0.01"},
+		{0.0099, "<$0.01"},
+		{0.01, "$0.01"},
+		{0.994, "$0.99"},
+		{999.995, "$1,000.00"},
+		{1234.5, "$1,234.50"},
+		{1e9, "$1,000,000,000.00"},
+		{math.NaN(), "n/a"},
+		{math.Inf(1), "n/a"},
+		{math.Inf(-1), "n/a"},
+		{-1, "n/a"},
+		{-0.001, "n/a"},
+	}
+	for _, tt := range tests {
+		if got := USD(tt.in); got != tt.want {
+			t.Errorf("USD(%v) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestPercent(t *testing.T) {
+	tests := []struct {
+		in   float64
+		want string
+	}{
+		{0.1234, "12.3%"},
+		{0, "0.0%"},
+		{math.Copysign(0, -1), "0.0%"},
+		{-0.0004, "0.0%"},
+		{1e307, "n/a"},
+		{1, "100.0%"},
+		{0.5, "50.0%"},
+		{0.0004, "0.0%"},
+		{2.5, "250.0%"},
+		{math.NaN(), "n/a"},
+		{math.Inf(1), "n/a"},
+		{math.Inf(-1), "n/a"},
+	}
+	for _, tt := range tests {
+		if got := Percent(tt.in); got != tt.want {
+			t.Errorf("Percent(%v) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestWriteJSON(t *testing.T) {
+	// Arrange
+	v := struct {
+		Name string `json:"name"`
+		List []int  `json:"list"`
+	}{Name: "<a> & <b>", List: []int{1, 2}}
+	want := "{\n  \"name\": \"<a> & <b>\",\n  \"list\": [\n    1,\n    2\n  ]\n}\n"
+	var buf bytes.Buffer
+
+	// Act
+	err := WriteJSON(&buf, v)
+
+	// Assert
+	if err != nil {
+		t.Fatalf("WriteJSON() error = %v", err)
+	}
+	if buf.String() != want {
+		t.Errorf("WriteJSON() wrote %q, want %q", buf.String(), want)
+	}
+}
+
+func TestWriteJSON_Errors(t *testing.T) {
+	boom := errors.New("boom")
+	if err := WriteJSON(&bytes.Buffer{}, make(chan int)); err == nil {
+		t.Error("WriteJSON(chan) = nil, want error")
+	}
+	if err := WriteJSON(failingWriter{boom}, map[string]int{"a": 1}); !errors.Is(err, boom) {
+		t.Errorf("WriteJSON(failing writer) = %v, want %v", err, boom)
+	}
+}
+
+func FuzzSanitize(f *testing.F) {
+	for _, s := range []string{"", "plain", "\x1b[31m", "a\u202Eb", "\xff\xfe", "日本語", "🎉\u200D🎉", "\r\n\t"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got := Sanitize(in)
+		if !utf8.ValidString(got) {
+			t.Fatalf("Sanitize(%q) = %q is not valid UTF-8", in, got)
+		}
+		if i := strings.IndexFunc(got, func(r rune) bool { return !unicode.IsPrint(r) }); i >= 0 {
+			t.Fatalf("Sanitize(%q) = %q keeps a non-printable rune at byte %d", in, got, i)
+		}
+		clean := utf8.ValidString(in) && strings.IndexFunc(in, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+		if clean && got != in {
+			t.Fatalf("Sanitize(%q) = %q changed clean input", in, got)
+		}
+		if utf8.RuneCountInString(got) != utf8.RuneCountInString(in) {
+			t.Fatalf("Sanitize(%q) = %q changed the rune count", in, got)
+		}
+	})
+}
