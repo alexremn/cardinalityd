@@ -1,0 +1,31 @@
+# Price data for cost estimates. List prices, checked on the date below.
+# Estimates only: allotments, commitments and negotiated discounts are not
+# modelled. Copy this file, edit it and pass it with --prices to use your own
+# numbers.
+version: 1
+updated: "2026-11-14"
+currency: USD
+providers:
+  datadog:
+    model: per-unit
+    unit: custom metric
+    usd_per_unit_month: 0.05
+    source: https://www.datadoghq.com/pricing/list/
+    note: List price of $5 per 100 custom metrics per month. Custom metrics included with hosts are not modelled.
+  grafana-cloud:
+    model: per-unit
+    unit: active series
+    usd_per_unit_month: 0.0065
+    source: https://grafana.com/pricing/
+    note: Pro plan list price of $6.50 per 1,000 active series per month. The series included with the platform fee are not modelled.
+  selfhosted:
+    model: resource
+    unit: active series
+    memory_bytes_per_unit: 4096
+    usd_per_gib_memory_month: 7.50
+    disk_bytes_per_sample: 1.5
+    sample_interval_seconds: 30
+    retention_days: 15
+    usd_per_gib_disk_month: 0.08
+    replicas: 2
+    note: Assumptions, not quotes. Memory and disk per unit, priced at typical cloud rates, for a replicated pair. Replace with your own numbers.
