@@ -1,0 +1,201 @@
+package promapi
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/alexremn/cardinalityd/internal/source"
+)
+
+// minSummaryTopN is the least topN asked for per metric: more top values make
+// the consumer's entropy estimate better at no extra request.
+const minSummaryTopN = 100
+
+// summarise builds a metric's summary from the TSDB status aggregation. It
+// returns a nil summary for a metric without series. Every list a server
+// returns is cut to topN entries, which also bounds the number of requests.
+// Each focusLabel call costs the server another scan of the metric's
+// series, so a label whose whole distribution is already in the first
+// response's name=value pairs gets no further call.
+func (s *Source) summarise(ctx context.Context, w window, metric string) (*source.MetricSummary, []string, error) {
+	sel := metricSelector(metric)
+	topN := max(s.opts.TopK, minSummaryTopN)
+	st, err := s.metricStatus(ctx, sel, topN, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	if st.TotalSeries == nil || *st.TotalSeries == 0 {
+		return nil, nil, nil
+	}
+	labels := mergeLabels(&st, topN)
+	pairs := pairValues(st.SeriesCountByLabelValuePair, labels, topN)
+	var warnings []string
+	for i := range labels {
+		l := &labels[i]
+		if top, complete := completeTop(pairs[l.Name], l); complete {
+			l.Top = top
+			continue
+		}
+		focus, err := s.metricStatus(ctx, sel, topN, l.Name)
+		if err != nil {
+			return nil, warnings, fmt.Errorf("label %q: %w", l.Name, err)
+		}
+		l.Top = topValues(focus.SeriesCountByFocusLabelValue, topN)
+		if l.Distinct <= uint64(len(l.Top)) {
+			continue
+		}
+		sample, err := s.sampleValues(ctx, w, sel, l)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("label %q: value sample: %v", l.Name, err))
+			continue
+		}
+		l.Sample = sample
+	}
+	return &source.MetricSummary{Metric: metric, Series: *st.TotalSeries, Labels: labels}, warnings, nil
+}
+
+// metricStatus sends a TSDB status call scoped to one metric and, when
+// focusLabel is set, to the values of one label.
+func (s *Source) metricStatus(ctx context.Context, sel string, topN int, focusLabel string) (tsdbStatus, error) {
+	q := url.Values{"match[]": {sel}, "topN": {strconv.Itoa(topN)}}
+	if focusLabel != "" {
+		q.Set("focusLabel", focusLabel)
+	}
+	st, err := getJSON[tsdbStatus](ctx, s.client, s.client.endpoint(q, "api", "v1", "status", "tsdb"))
+	if err != nil {
+		return st, fmt.Errorf("TSDB status: %w", err)
+	}
+	return st, nil
+}
+
+// mergeLabels joins the per-label series and distinct-value counts, sorted by
+// name. A label missing from one list gets 0 for that count.
+func mergeLabels(st *tsdbStatus, topN int) []source.LabelSummary {
+	byName := map[string]*source.LabelSummary{}
+	merge := func(list []nameCount, set func(*source.LabelSummary, uint64)) {
+		for _, c := range list[:min(len(list), topN)] {
+			if c.Name == "" || c.Name == "__name__" {
+				continue
+			}
+			l, found := byName[c.Name]
+			if !found {
+				l = &source.LabelSummary{Name: c.Name}
+				byName[c.Name] = l
+			}
+			set(l, c.Value)
+		}
+	}
+	merge(st.SeriesCountByLabelName, func(l *source.LabelSummary, v uint64) { l.Series = v })
+	merge(st.LabelValueCountByLabelName, func(l *source.LabelSummary, v uint64) { l.Distinct = v })
+	out := make([]source.LabelSummary, 0, len(byName))
+	for _, l := range byName {
+		out = append(out, *l)
+	}
+	slices.SortFunc(out, func(a, b source.LabelSummary) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// topValues turns a focusLabel list into Top: empty and repeated values
+// dropped, sorted by series desc, then value.
+func topValues(list []nameCount, topN int) []source.ValueCount {
+	top := make([]source.ValueCount, 0, min(len(list), topN))
+	seen := make(map[string]bool, cap(top))
+	for _, c := range list[:min(len(list), topN)] {
+		if c.Name == "" || seen[c.Name] {
+			continue
+		}
+		seen[c.Name] = true
+		top = append(top, source.ValueCount{Value: c.Name, Series: c.Value})
+	}
+	sortTop(top)
+	return top
+}
+
+// sortTop orders values by series desc, then value.
+func sortTop(top []source.ValueCount) {
+	slices.SortFunc(top, func(a, b source.ValueCount) int {
+		if c := cmp.Compare(b.Series, a.Series); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Value, b.Value)
+	})
+}
+
+// pairValues groups the first topN name=value pairs by label name, split at
+// the first "=". Entries without "=", with an empty value, repeated, or for
+// __name__ are skipped. It returns nil, which disables the shortcut, when a
+// label name contains "=": a pair could then not be split reliably.
+func pairValues(pairs []nameCount, labels []source.LabelSummary, topN int) map[string][]source.ValueCount {
+	for _, l := range labels {
+		if strings.Contains(l.Name, "=") {
+			return nil
+		}
+	}
+	out := map[string][]source.ValueCount{}
+	seen := map[string]bool{}
+	for _, p := range pairs[:min(len(pairs), topN)] {
+		name, value, found := strings.Cut(p.Name, "=")
+		if !found || name == "__name__" || value == "" || seen[p.Name] {
+			continue
+		}
+		seen[p.Name] = true
+		out[name] = append(out[name], source.ValueCount{Value: value, Series: p.Value})
+	}
+	return out
+}
+
+// completeTop returns l's whole value distribution when values holds every
+// value (as many as Distinct) and every series (counts summing to Series).
+func completeTop(values []source.ValueCount, l *source.LabelSummary) ([]source.ValueCount, bool) {
+	if len(values) == 0 || uint64(len(values)) != l.Distinct {
+		return nil, false
+	}
+	var sum uint64
+	for _, v := range values {
+		if v.Series > l.Series-sum { // also rejects sums that would wrap
+			return nil, false
+		}
+		sum += v.Series
+	}
+	if sum != l.Series {
+		return nil, false
+	}
+	top := slices.Clone(values)
+	sortTop(top)
+	return top, true
+}
+
+// sampleValues fetches up to SampleSize further values of a label, minus
+// empty values, repeats and values already in Top.
+func (s *Source) sampleValues(ctx context.Context, w window, sel string, l *source.LabelSummary) ([]string, error) {
+	q := url.Values{
+		"match[]": {sel},
+		"start":   {w.start},
+		"end":     {w.end},
+		"limit":   {strconv.Itoa(s.opts.SampleSize)},
+	}
+	values, err := getJSON[[]string](ctx, s.client,
+		s.client.endpoint(q, "api", "v1", "label", pathSegment(l.Name), "values"))
+	if err != nil {
+		return nil, err
+	}
+	values = values[:min(len(values), s.opts.SampleSize)]
+	skip := make(map[string]bool, len(l.Top)+len(values))
+	for _, vc := range l.Top {
+		skip[vc.Value] = true
+	}
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if v == "" || skip[v] {
+			continue
+		}
+		skip[v] = true
+		out = append(out, v)
+	}
+	return out, nil
+}
