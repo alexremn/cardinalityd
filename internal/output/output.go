@@ -3,6 +3,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -109,13 +111,50 @@ func Percent(ratio float64) string {
 }
 
 // WriteJSON writes v as indented JSON (two spaces), without HTML escaping,
-// followed by a newline.
+// followed by a newline. Every character a terminal could act on is written
+// as a \uXXXX escape, so the output is safe to print as it is.
 func WriteJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(v); err != nil {
 		return fmt.Errorf("write JSON: %w", err)
 	}
+	if _, err := w.Write(escapeUnprintable(buf.Bytes())); err != nil {
+		return fmt.Errorf("write JSON: %w", err)
+	}
 	return nil
 }
+
+// escapeUnprintable escapes what the JSON encoder leaves raw but a terminal
+// may interpret: C1 controls, bidi overrides and other format characters.
+// They can only occur inside strings — the encoder has already escaped the
+// ASCII controls, and everything outside strings is ASCII — so a \u escape
+// is always valid where one is found.
+func escapeUnprintable(doc []byte) []byte {
+	first := bytes.IndexFunc(doc, rawUnprintable)
+	if first < 0 {
+		return doc
+	}
+	out := make([]byte, 0, len(doc)+64)
+	out = append(out, doc[:first]...)
+	for _, r := range string(doc[first:]) {
+		if !rawUnprintable(r) {
+			out = utf8.AppendRune(out, r)
+			continue
+		}
+		if r1, r2 := utf16.EncodeRune(r); r1 != utf8.RuneError {
+			out = fmt.Appendf(out, `\u%04x\u%04x`, r1, r2)
+			continue
+		}
+		out = fmt.Appendf(out, `\u%04x`, r)
+	}
+	return out
+}
+
+// rawUnprintable reports the characters the encoder leaves raw although a
+// terminal may act on them: DEL and everything non-printable above ASCII.
+// The ASCII characters below DEL are either printable, escaped by the
+// encoder, or the document's own line feeds.
+func rawUnprintable(r rune) bool { return r == 0x7f || (r > 0x7f && !unicode.IsPrint(r)) }

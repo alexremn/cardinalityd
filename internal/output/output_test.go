@@ -2,6 +2,7 @@ package output
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"math"
 	"strings"
@@ -220,6 +221,71 @@ func FuzzSanitize(f *testing.F) {
 		}
 		if utf8.RuneCountInString(got) != utf8.RuneCountInString(in) {
 			t.Fatalf("Sanitize(%q) = %q changed the rune count", in, got)
+		}
+	})
+}
+
+func TestWriteJSON_EscapesWhatATerminalWouldInterpret(t *testing.T) {
+	// Arrange: C1 CSI, a bidi override, a zero-width space, a tag character
+	// outside the BMP, next to text that must stay readable.
+	in := map[string]string{"v": "a\u009b2Jb\u202ec\u200bd\U000e0001e\x7f-ok-\u00e9\u4e16\U0001f600"}
+	var buf bytes.Buffer
+
+	// Act
+	if err := WriteJSON(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert
+	out := buf.String()
+	for _, r := range out {
+		if r != '\n' && !unicode.IsPrint(r) {
+			t.Errorf("output contains raw %U: %q", r, out)
+		}
+	}
+	for _, want := range []string{`\u009b`, `\u202e`, `\u200b`, `\udb40\udc01`, `\u007f`, "-ok-\u00e9\u4e16\U0001f600"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q: %s", want, out)
+		}
+	}
+	var back map[string]string
+	if err := json.Unmarshal(buf.Bytes(), &back); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	if back["v"] != in["v"] {
+		t.Errorf("round trip changed the value: %q", back["v"])
+	}
+}
+
+func TestWriteJSON_LeavesCleanOutputUntouched(t *testing.T) {
+	doc := []byte("{\n  \"a\": \"plain \u00e9\"\n}\n")
+
+	if got := escapeUnprintable(doc); &got[0] != &doc[0] {
+		t.Error("clean output was copied")
+	}
+}
+
+func FuzzWriteJSON(f *testing.F) {
+	for _, seed := range []string{"", "plain", "\u009b[2J", "\u202e", "\xff\xfe", "\U000e0001", "a\nb\tc\x00"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		var buf bytes.Buffer
+		if err := WriteJSON(&buf, []string{s}); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range buf.String() {
+			if r != '\n' && !unicode.IsPrint(r) {
+				t.Fatalf("raw %U in output for %q", r, s)
+			}
+		}
+		var back []string
+		if err := json.Unmarshal(buf.Bytes(), &back); err != nil {
+			t.Fatalf("not JSON for %q: %v", s, err)
+		}
+		// The encoder replaces each invalid byte with U+FFFD, as []rune does.
+		if want := string([]rune(s)); len(back) != 1 || back[0] != want {
+			t.Fatalf("round trip of %q gave %q, want %q", s, back, want)
 		}
 	})
 }
