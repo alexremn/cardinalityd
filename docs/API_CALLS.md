@@ -9,10 +9,12 @@ All paths are relative to the configured base URL (for example
 path prefix is preserved. Every request:
 
 - is a `GET`, except the series call, which is a form-encoded `POST`;
-- carries `User-Agent: cardinalityd` (configurable) and
+- carries `User-Agent: cardinalityd/<version>` and
   `Accept: application/json`;
-- is bound to the run's context and to the HTTP client timeout (2 minutes by
-  default), so it is abandoned when the run is cancelled;
+- is abandoned when the run is cancelled or reaches `--max-duration` (1 hour
+  by default), when the response headers take longer than `--timeout`
+  (2 minutes by default), or when the response body stalls for that long. A
+  body that keeps arriving is not cut off for taking long;
 - never follows a redirect: a 3xx answer is reported as an error, so a
   redirect cannot turn a call into a different request or send it to another
   host.
