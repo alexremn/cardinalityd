@@ -15,6 +15,7 @@ import (
 // more than exactLimit distinct values, with sketches afterwards.
 type labelAcc struct {
 	present uint64      // series carrying the label
+	bytes   int64       // estimated bytes of the exact values or the sketch
 	exact   valueCounts // empty once sketch is set
 	sketch  *sketch
 }
@@ -23,23 +24,25 @@ func newLabelAcc() *labelAcc {
 	return &labelAcc{exact: newValueCounts()}
 }
 
-// add counts one series carrying value v. It never retains v.
-func (l *labelAcc) add(v string, cfg *config) {
+// add counts one series carrying v, which is already a counting key, and
+// returns the change in retained bytes. It never retains v.
+func (l *labelAcc) add(v string, cfg *config) int64 {
 	l.present++
-	if l.sketch != nil {
-		l.sketch.add(v)
-		return
+	var delta int64
+	switch {
+	case l.sketch != nil:
+		delta = l.sketch.add(v)
+	case l.exact.inc(v):
+		return 0
+	case len(l.exact.counts) < cfg.exactLimit:
+		delta = l.exact.put(v)
+	default:
+		l.sketch = newSketch(&l.exact, cfg)
+		l.exact = valueCounts{}
+		delta = l.sketch.mem() + l.sketch.add(v) - l.bytes
 	}
-	if l.exact.inc(v) {
-		return
-	}
-	if len(l.exact.counts) < cfg.exactLimit {
-		l.exact.put(v)
-		return
-	}
-	l.sketch = newSketch(&l.exact, cfg)
-	l.exact = valueCounts{}
-	l.sketch.add(v)
+	l.bytes += delta
+	return delta
 }
 
 func (l *labelAcc) stats(name string, cfg *config) LabelStats {
@@ -77,10 +80,13 @@ func (c *valueCounts) inc(v string) bool {
 	return ok
 }
 
-// put starts counting v, which must not be known yet, at one series.
-func (c *valueCounts) put(v string) {
-	c.index[strings.Clone(v)] = len(c.counts)
+// put starts counting v, which must not be known yet, at one series, and
+// returns the bytes this retains.
+func (c *valueCounts) put(v string) int64 {
+	owned := strings.Clone(v)
+	c.index[owned] = len(c.counts)
 	c.counts = append(c.counts, 1)
+	return memValue + strMem(owned)
 }
 
 func (c *valueCounts) stats(cfg *config) LabelStats {
@@ -150,11 +156,17 @@ func newSketch(from *valueCounts, cfg *config) *sketch {
 	return s
 }
 
-func (s *sketch) add(v string) {
+// add counts one series for v and returns the change in retained bytes.
+func (s *sketch) add(v string) int64 {
 	h := xxhash.Sum64String(v)
 	s.distinct.InsertHash(h)
-	s.top.add(v)
-	s.sample.offer(v, h, 1)
+	return s.top.add(v) + s.sample.offer(v, h, 1)
+}
+
+// mem estimates the bytes the sketch retains. The HyperLogLog is dense once
+// a label has passed any realistic ExactLimit, so it counts at its full size.
+func (s *sketch) mem() int64 {
+	return memSketch + s.top.mem() + s.sample.mem()
 }
 
 func (s *sketch) stats(present uint64, cfg *config) LabelStats {

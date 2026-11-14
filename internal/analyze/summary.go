@@ -14,10 +14,22 @@ import (
 )
 
 // Summary records a backend-computed aggregate for a metric that has not
-// been seen yet. It does not retain m or anything it references.
+// been seen yet. It fails like Series for missing or overlong names and once
+// the memory estimate passes Options.MemoryLimit. It does not retain m or
+// anything it references.
 func (a *Analyzer) Summary(m source.MetricSummary) error {
-	if m.Metric == "" {
+	switch {
+	case a.err != nil:
+		return a.err
+	case m.Metric == "":
 		return errors.New("summary has no metric name")
+	case len(m.Metric) > maxNameBytes:
+		return metricNameError(m.Metric)
+	}
+	for i := range m.Labels {
+		if len(m.Labels[i].Name) > maxNameBytes {
+			return labelNameError(m.Metric, m.Labels[i].Name)
+		}
 	}
 	if _, ok := a.active[m.Metric]; ok {
 		return fmt.Errorf("summary for metric %q, which is already receiving series", m.Metric)
@@ -43,7 +55,7 @@ func (a *Analyzer) Summary(m source.MetricSummary) error {
 		st.Owners = []OwnerCount{}
 	}
 	a.record(st)
-	return nil
+	return a.checkLimit(m.Metric)
 }
 
 // summaryLabel converts a backend label summary. The distribution is fully
@@ -64,7 +76,8 @@ func summaryLabel(l *source.LabelSummary, cfg *config) LabelStats {
 	}
 	for _, v := range l.Sample {
 		if v != "" {
-			sample.offer(v, xxhash.Sum64String(v), 0)
+			key := abbreviate(v)
+			sample.offer(key, xxhash.Sum64String(key), 0)
 		}
 	}
 	st := LabelStats{
@@ -87,14 +100,15 @@ func summaryLabel(l *source.LabelSummary, cfg *config) LabelStats {
 	return st
 }
 
-// mergeTop returns a backend's top values in rank order without empty values
-// (an empty value means the label is absent) and with repeated values merged,
-// their counts summed without overflow.
+// mergeTop returns a backend's top values in rank order, under their
+// counting keys, without empty values (an empty value means the label is
+// absent) and with repeated keys merged, their counts summed without
+// overflow.
 func mergeTop(top []source.ValueCount) []source.ValueCount {
 	byValue := make([]source.ValueCount, 0, len(top))
 	for _, vc := range top {
 		if vc.Value != "" {
-			byValue = append(byValue, vc)
+			byValue = append(byValue, source.ValueCount{Value: abbreviate(vc.Value), Series: vc.Series})
 		}
 	}
 	slices.SortFunc(byValue, func(a, b source.ValueCount) int { return strings.Compare(a.Value, b.Value) })

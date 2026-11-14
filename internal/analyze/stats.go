@@ -38,6 +38,8 @@ type MetricStats struct {
 
 // OwnerCount is the number of series attributed to one owner.
 type OwnerCount struct {
+	// Owner is the Owner hook's result, abbreviated like a label value when
+	// it is longer than MaxValueBytes.
 	Owner  string
 	Series uint64
 }
@@ -58,7 +60,8 @@ type LabelStats struct {
 	// most Series/16384 when sketched) and the entropy is an estimate.
 	Exact bool
 	// Top holds at most TopK values, ordered by Series descending, then Value
-	// ascending.
+	// ascending. A value longer than MaxValueBytes appears abbreviated: its
+	// first 200 bytes, "…", and 16 hex digits of its xxhash64.
 	Top []source.ValueCount
 	// EntropyBits is the Shannon entropy, in bits, of how the label's values
 	// split the series that carry it. A sketched label combines the reliable
@@ -71,7 +74,8 @@ type LabelStats struct {
 	// EntropyScore is EntropyBits / log2(Series), in [0,1]; 0 when Series < 2.
 	// 1 means every series has its own value.
 	EntropyScore float64
-	// Sample holds up to SampleSize distinct values, ascending.
+	// Sample holds up to SampleSize distinct values, ascending, with values
+	// longer than MaxValueBytes abbreviated as in Top.
 	Sample []string
 }
 

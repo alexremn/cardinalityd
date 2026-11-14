@@ -29,26 +29,28 @@ func newSpaceSaving(capacity int) *spaceSaving {
 	return &spaceSaving{capacity: capacity, index: make(map[string]*ssEntry)}
 }
 
-// add counts one occurrence of v. v is cloned only when it starts being
-// monitored.
-func (s *spaceSaving) add(v string) {
+// add counts one occurrence of v and returns the change in retained bytes.
+// v is cloned only when it starts being monitored.
+func (s *spaceSaving) add(v string) int64 {
 	if e := s.index[v]; e != nil {
 		e.count++
 		heap.Fix(&s.heap, e.pos)
-		return
+		return 0
 	}
 	owned := strings.Clone(v)
 	if len(s.heap) < s.capacity {
 		e := &ssEntry{value: owned, count: 1}
 		s.index[owned] = e
 		heap.Push(&s.heap, e)
-		return
+		return memCounter + strMem(owned)
 	}
 	m := s.heap[0]
+	delta := strMem(owned) - strMem(m.value)
 	delete(s.index, m.value)
 	m.value, m.err, m.count = owned, m.count, m.count+1
 	s.index[owned] = m
 	heap.Fix(&s.heap, 0)
+	return delta
 }
 
 // seed loads exact counts into an empty summary, keeping the capacity largest
@@ -66,6 +68,15 @@ func (s *spaceSaving) seed(pairs []source.ValueCount) {
 		s.index[p.Value] = &entries[i]
 	}
 	heap.Init(&s.heap)
+}
+
+// mem estimates the bytes the counters retain.
+func (s *spaceSaving) mem() int64 {
+	var n int64
+	for _, e := range s.heap {
+		n += memCounter + strMem(e.value)
+	}
+	return n
 }
 
 // sorted returns a copy of the counters by count descending, then value

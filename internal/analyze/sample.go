@@ -28,25 +28,38 @@ func newBottomK(k int) *bottomK {
 	return &bottomK{k: k}
 }
 
-// offer counts n series for v, whose hash is h. v is cloned only if it is
-// admitted.
-func (b *bottomK) offer(v string, h, n uint64) {
+// offer counts n series for v, whose hash is h, and returns the change in
+// retained bytes. v is cloned only if it is admitted.
+func (b *bottomK) offer(v string, h, n uint64) int64 {
 	size := len(b.entries)
 	if size == b.k {
 		last := &b.entries[size-1]
 		if h > last.hash || (h == last.hash && v > last.value) {
-			return
+			return 0
 		}
 	}
 	i, found := slices.BinarySearchFunc(b.entries, sampled{hash: h, value: v}, compareSampled)
 	if found {
 		b.entries[i].count += n
-		return
+		return 0
 	}
+	var delta int64 = memSampled
 	if size == b.k {
+		delta = -strMem(b.entries[size-1].value)
 		b.entries = b.entries[:size-1]
 	}
-	b.entries = slices.Insert(b.entries, i, sampled{hash: h, value: strings.Clone(v), count: n})
+	owned := strings.Clone(v)
+	b.entries = slices.Insert(b.entries, i, sampled{hash: h, value: owned, count: n})
+	return delta + strMem(owned)
+}
+
+// mem estimates the bytes the sampler retains.
+func (b *bottomK) mem() int64 {
+	var n int64
+	for i := range b.entries {
+		n += memSampled + strMem(b.entries[i].value)
+	}
+	return n
 }
 
 // seed fills an empty sampler from candidates, which it reorders. Their

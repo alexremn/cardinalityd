@@ -45,8 +45,12 @@ type Options struct {
 	// SampleSize is the number of distinct values sampled per label.
 	SampleSize int
 	// Owner, when set, attributes each series to an owner. The returned
-	// string is counted as-is (including "").
+	// string is counted as-is (including ""), abbreviated like a label value
+	// when it is longer than MaxValueBytes.
 	Owner func(source.Series) string
+	// MemoryLimit bounds the memory the analyzer retains, in bytes, by its
+	// own estimate. Zero means no limit.
+	MemoryLimit uint64
 }
 
 type config struct {
@@ -86,6 +90,10 @@ type Analyzer struct {
 	active   map[string]*metricAcc
 	done     map[string]struct{}
 	finished []MetricStats
+	keys     keyer
+	mem      int64 // estimated retained bytes
+	limit    int64 // 0: no limit
+	err      error // set once the limit is passed; the run is over
 }
 
 var _ source.Sink = (*Analyzer)(nil)
@@ -96,13 +104,26 @@ func New(opts Options) *Analyzer {
 		cfg:    newConfig(opts),
 		active: make(map[string]*metricAcc),
 		done:   make(map[string]struct{}),
+		limit:  limitBytes(opts.MemoryLimit),
 	}
 }
 
-// Series counts one series. It fails for an empty metric name and for a
-// metric that EndMetric, Summary or Snapshot already finished. It does not
-// retain s or any string in it.
+// Series counts one series. It fails for an empty metric name, for a name
+// longer than 1024 bytes, for a metric that EndMetric, Summary or Snapshot
+// already finished, and, from then on, once the memory estimate passes
+// Options.MemoryLimit. It does not retain s or any string in it.
 func (a *Analyzer) Series(s source.Series) error {
+	if a.err != nil {
+		return a.err
+	}
+	if len(s.Metric) > maxNameBytes {
+		return metricNameError(s.Metric)
+	}
+	for i := range s.Labels {
+		if len(s.Labels[i].Name) > maxNameBytes {
+			return labelNameError(s.Metric, s.Labels[i].Name)
+		}
+	}
 	m := a.active[s.Metric]
 	if m == nil {
 		var err error
@@ -110,8 +131,8 @@ func (a *Analyzer) Series(s source.Series) error {
 			return err
 		}
 	}
-	m.add(s, a.cfg)
-	return nil
+	a.mem += m.add(s, a.cfg, &a.keys)
+	return a.checkLimit(s.Metric)
 }
 
 func (a *Analyzer) start(name string) (*metricAcc, error) {
@@ -121,17 +142,27 @@ func (a *Analyzer) start(name string) (*metricAcc, error) {
 	if _, ok := a.done[name]; ok {
 		return nil, fmt.Errorf("series for metric %q arrived after the metric was finished", name)
 	}
-	m := newMetricAcc(name, a.cfg)
+	m := a.newMetric(name)
 	a.active[m.name] = m
 	return m, nil
+}
+
+// newMetric returns an accumulator for name and charges it to the estimate.
+func (a *Analyzer) newMetric(name string) *metricAcc {
+	m := newMetricAcc(name, a.cfg)
+	a.mem += memMetricSlot + m.bytes
+	return m
 }
 
 // EndMetric finalizes a metric and releases its accumulators. An unknown
 // metric is recorded only when the stream was truncated, with the reported
 // series count. Ending a metric twice is an error.
 func (a *Analyzer) EndMetric(e source.MetricEnd) error {
-	if e.Metric == "" {
+	switch {
+	case e.Metric == "":
 		return errors.New("end of metric has no metric name")
+	case len(e.Metric) > maxNameBytes:
+		return metricNameError(e.Metric)
 	}
 	if _, ok := a.done[e.Metric]; ok {
 		return fmt.Errorf("metric %q ended after it was already finished", e.Metric)
@@ -141,7 +172,7 @@ func (a *Analyzer) EndMetric(e source.MetricEnd) error {
 		if !e.Truncated {
 			return nil
 		}
-		m = newMetricAcc(e.Metric, a.cfg)
+		m = a.newMetric(e.Metric)
 	}
 	a.finish(m, !e.Truncated, e.Reported)
 	return nil
@@ -172,20 +203,24 @@ func (a *Analyzer) finish(m *metricAcc, complete bool, reported uint64) {
 	if !complete {
 		st.Series = max(reported, st.Observed)
 	}
+	a.mem -= m.bytes
 	a.record(st)
 	delete(a.active, m.name)
 }
 
-// record stores the statistics of a finished metric.
+// record stores the statistics of a finished metric and charges what they
+// keep.
 func (a *Analyzer) record(st MetricStats) {
 	a.done[st.Name] = struct{}{}
 	a.finished = append(a.finished, st)
+	a.mem += statsMem(&st)
 }
 
 // metricAcc accumulates one metric's series.
 type metricAcc struct {
 	name     string
 	observed uint64
+	bytes    int64 // estimated bytes released when the metric finishes
 	labels   map[string]*labelAcc
 	owners   *valueCounts // nil without an owner hook
 }
@@ -193,15 +228,20 @@ type metricAcc struct {
 // newMetricAcc clones name, which may be backed by a source buffer.
 func newMetricAcc(name string, cfg *config) *metricAcc {
 	m := &metricAcc{name: strings.Clone(name), labels: make(map[string]*labelAcc)}
+	m.bytes = memMetric + strMem(m.name)
 	if cfg.owner != nil {
 		owners := newValueCounts()
 		m.owners = &owners
+		m.bytes += memLabel
 	}
 	return m
 }
 
-func (m *metricAcc) add(s source.Series, cfg *config) {
+// add counts one series and returns the change in retained bytes; values
+// are counted under their keys.
+func (m *metricAcc) add(s source.Series, cfg *config, keys *keyer) int64 {
 	m.observed++
+	var delta int64
 	last := "" // name of the previous counted label
 	for _, l := range s.Labels {
 		// Labels arrive sorted by name, so a repeated name is adjacent. An
@@ -214,15 +254,23 @@ func (m *metricAcc) add(s source.Series, cfg *config) {
 		acc := m.labels[l.Name]
 		if acc == nil {
 			acc = newLabelAcc()
-			m.labels[strings.Clone(l.Name)] = acc
+			name := strings.Clone(l.Name)
+			m.labels[name] = acc
+			delta += memLabel + strMem(name)
 		}
-		acc.add(l.Value, cfg)
+		v := l.Value
+		if len(v) > MaxValueBytes { // checked here because key does not inline
+			v = keys.abbrev(v)
+		}
+		delta += acc.add(v, cfg)
 	}
 	if m.owners != nil {
-		if owner := cfg.owner(s); !m.owners.inc(owner) {
-			m.owners.put(owner)
+		if owner := keys.key(cfg.owner(s)); !m.owners.inc(owner) {
+			delta += m.owners.put(owner)
 		}
 	}
+	m.bytes += delta
+	return delta
 }
 
 // stats returns the statistics of a complete stream; the caller sets Complete.
