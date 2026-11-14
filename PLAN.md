@@ -1,10 +1,12 @@
 # cardinalityd — Phase 1 plan
 
-Status: **Phase 1 delivered.** The kickoff prompt asked to stop here for an
-OK; the owner's instruction for this run was to proceed autonomously, so
-every open question below carries the default that was taken. Each default
-is cheap to reverse; none of them is baked into the JSON contract except
-where stated.
+Status: **Phase 1 delivered, then extended** with `--strict`, metric types,
+an OTLP source, Thanos, Mimir and Cortex, and a release pipeline (section 7).
+Phase 2 is proposed in PLAN-PHASE2.md. The kickoff prompt asked to stop here
+for an OK; the owner's instruction for this run was to proceed autonomously,
+so every open question below carries the default that was taken. Each
+default is cheap to reverse; none of them is baked into the JSON contract
+except where stated.
 
 This document is the plan as written before coding, kept for its reasoning.
 Where the implementation moved on, section 7 says how; the README,
@@ -282,7 +284,41 @@ or a review finding:
   label values over 256 bytes, de-duplication of repeated series in an
   exposition, and a timeout that measures stalls rather than total body
   time.
-- **Q9 (metric type).** Now in the report as a metric's `type`: from the
-  `# TYPE` lines on a scrape, from one `/api/v1/metadata` call (10,000
-  families at most) on the API, resolved from family to series name by the
-  OpenMetrics suffixes.
+- **Q9 (metric type), resolved.** A metric's `type` is in the report (an
+  added field, so `schema_version` stays 1): from the `# TYPE` lines on a
+  scrape (at most 100,000 families, then a warning), from one
+  `/api/v1/metadata?limit=10000` call on the API, from the data kind in
+  OTLP. Families resolve to series names by the OpenMetrics suffixes. On the
+  API a family's type counts only when all its entries agree, which is why
+  `limit_per_metric` is not sent, and a response of 10,000 or more families,
+  possibly an unstable subset, yields no types. Types are informational: a
+  failed metadata call leaves them out without a warning.
+- **`--strict` and exit code 3.** A partial report still exits 0, as
+  before; with `--strict` one that has warnings or incomplete metrics exits
+  3 after the unchanged output, and stderr ends with a line counting why.
+  Failures (1) and usage errors (2) keep their codes.
+- **OTLP source.** `--source otlp` reads the OTLP JSON file format, one
+  `ExportMetricsServiceRequest` per line as the Collector's file exporter
+  writes it; a file reader, not the Collector processor section 1 leaves
+  out. A series is a distinct metric name, resource, scope and data point
+  attribute set; resource and scope labels are counted but not flagged by
+  default (`Stats.ResourceLabels`); findings keep their recommendation but
+  carry no relabel options, and `fix` refuses the source. The decoder is
+  `encoding/json`, so no dependency was added. One document may be 64 MiB,
+  and the distinct series are capped at `--memory-limit` / 40 bytes. Checked
+  against files written by `otel/opentelemetry-collector-contrib:0.165.0`.
+- **Thanos, Mimir and Cortex, and the no-ranking rule.** Verified against
+  Thanos 0.42.5, Grafana Mimir 3.2.5 and Cortex 1.21.1. Detection also reads
+  build info (Mimir's `application`, Thanos' 0.x version). Thanos Query goes
+  through the series strategy with `partial_response=false`; Mimir is ranked
+  by its cardinality API (at most 500 metrics) and analysed from server-side
+  summaries, so ownership does not apply there either (Q8). A backend that
+  cannot rank metrics (Cortex, Mimir without the cardinality API) refuses
+  the default `--limit 20` rather than scanning every metric: `--metric` or
+  `--limit 0` is the user's choice. Where a ranking exists, Q5's default run
+  is 23 requests with the metadata call.
+- **Release pipeline.** A `vX.Y.Z` tag on `main` runs `make check`, builds
+  byte-reproducible archives for linux and darwin (amd64, arm64) and
+  windows/amd64 with checksums (`make dist`), pushes a multi-platform
+  distroless image to ghcr.io (`make image`) and creates the GitHub release.
+  It refuses a tag that is not on `main` and will not overwrite a release.
