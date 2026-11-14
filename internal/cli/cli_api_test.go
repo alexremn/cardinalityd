@@ -16,12 +16,22 @@ import (
 func TestAnalyze_PromAPIAgreesWithScrape(t *testing.T) {
 	text, truth := fixture(t, 30)
 	backend := newFakeBackend(t, parseExposition(t, text))
+	backend.families = declaredTypes(text)
 	server := backend.prometheus()
 
 	viaScrape := decode(t, mustRun(t, text, "analyze", "--source", "scrape", "--target", "-", "--format", "json"))
 	viaAPI := decode(t, mustRun(t, "", "analyze", "--source", "prom-api", "--target", server.URL, "--format", "json", "--limit", "0"))
 
 	assertTruth(t, viaAPI, truth)
+	for metric, want := range map[string]string{
+		"fixture_http_requests_total":             "counter",
+		"fixture_queue_depth":                     "gauge",
+		"fixture_request_duration_seconds_bucket": "histogram",
+	} {
+		if m, _ := metricByName(viaAPI, metric); m.Type != want {
+			t.Errorf("%s: type = %q, want %q", metric, m.Type, want)
+		}
+	}
 	a, err := json.Marshal(viaScrape.Metrics)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +66,12 @@ func TestAnalyze_PromAPIDefaultLimitBoundsTheRun(t *testing.T) {
 	if got := len(backend.seen("/api/v1/series")); got != 20 {
 		t.Errorf("series queries = %d, want 20: the default run must stay small", got)
 	}
+	if got := len(backend.seen("")); got != 3+20 {
+		t.Errorf("requests = %d, want 3 + one per metric", got)
+	}
+	if r.Metrics[0].Type != "" {
+		t.Errorf("type = %q from a backend without metadata", r.Metrics[0].Type)
+	}
 	if r.Summary.TotalSeries != 465 {
 		t.Errorf("total = %d, want the backend-wide 465", r.Summary.TotalSeries)
 	}
@@ -86,11 +102,15 @@ func TestAnalyze_PromAPITruncatedMetricIsIncomplete(t *testing.T) {
 func TestAnalyze_VictoriaMetricsUsesServerSideAggregates(t *testing.T) {
 	text, truth := fixture(t, 300)
 	backend := newFakeBackend(t, parseExposition(t, text))
+	backend.families = declaredTypes(text)
 	server := backend.victoriaMetrics()
 
 	r := decode(t, mustRun(t, "", "analyze", "--source", "prom-api", "--target", server.URL, "--format", "json", "--limit", "0"))
 
 	assertTruth(t, r, truth)
+	if m, _ := metricByName(r, "fixture_request_duration_seconds_sum"); m.Type != "histogram" {
+		t.Errorf("type = %q, want histogram", m.Type)
+	}
 	if r.Source.Backend != "victoriametrics" {
 		t.Errorf("backend = %q", r.Source.Backend)
 	}

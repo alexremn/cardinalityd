@@ -282,4 +282,7 @@ or a review finding:
   label values over 256 bytes, de-duplication of repeated series in an
   exposition, and a timeout that measures stalls rather than total body
   time.
-- **Q9 (metric type)** stays open: the report has no metric type.
+- **Q9 (metric type).** Now in the report as a metric's `type`: from the
+  `# TYPE` lines on a scrape, from one `/api/v1/metadata` call (10,000
+  families at most) on the API, resolved from family to series name by the
+  OpenMetrics suffixes.

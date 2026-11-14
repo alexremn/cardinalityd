@@ -74,6 +74,7 @@ type options struct {
 	caFile            string
 	insecure          bool
 
+	strict     bool
 	configFile string
 }
 
@@ -122,6 +123,8 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 	f.StringVar(&o.caFile, "tls-ca-file", "", "PEM bundle of additional trusted certificate authorities")
 	f.BoolVar(&o.insecure, "tls-insecure-skip-verify", false, "do not verify the server's TLS certificate")
 
+	f.BoolVar(&o.strict, "strict", false,
+		"after the output, exit with code 3 if the report has warnings or incomplete metrics")
 	f.StringVar(&o.configFile, flagConfig, "", "YAML file with defaults for these flags, keyed by flag name")
 }
 

@@ -97,7 +97,8 @@ func input() Input {
 		Target:      "http://prometheus.example:9090",
 		Stats: source.Stats{
 			Backend: "prometheus", BackendVersion: "3.16.0", TotalSeries: 2000,
-			Warnings: []string{"metric \"x\": boom"},
+			MetricTypes: map[string]string{"app_requests_total": source.TypeCounter, "not_analysed": source.TypeGauge},
+			Warnings:    []string{"metric \"x\": boom"},
 		},
 		Snapshot:       snapshot(),
 		Estimator:      linear{rate: 0.01},
@@ -160,6 +161,9 @@ func TestBuild_MetricsAndLabels(t *testing.T) {
 	}
 	if r.Metrics[2].Complete {
 		t.Error("truncated metric must be reported as incomplete")
+	}
+	if m.Type != source.TypeCounter || r.Metrics[1].Type != "" {
+		t.Errorf("types = %q, %q; want counter, then unknown", m.Type, r.Metrics[1].Type)
 	}
 	if r.Metrics[2].Labels == nil {
 		t.Error("labels must encode as [] rather than null")
@@ -407,6 +411,7 @@ func TestSchema_RejectsContractViolations(t *testing.T) {
 		{"unknown source type", `"type": "prom-api"`, `"type": "carrier-pigeon"`},
 		{"negative series", `"total_series": 2000`, `"total_series": -1`},
 		{"share above one", `"share": 0.5`, `"share": 1.5`},
+		{"unknown metric type", `"type": "counter"`, `"type": "untyped"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -508,6 +513,7 @@ func TestTables_NeutraliseHostileText(t *testing.T) {
 	in.Snapshot.Metrics[0].Labels[0].Name = hostile
 	in.Snapshot.Metrics[0].Labels[1].Top[0].Value = hostile
 	in.Snapshot.Metrics[0].Owners[0].Owner = hostile
+	in.Stats.MetricTypes = map[string]string{hostile: hostile}
 	r := Build(in)
 
 	for name, write := range map[string]func(*bytes.Buffer) error{

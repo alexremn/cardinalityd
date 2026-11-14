@@ -75,6 +75,9 @@ type Summary struct {
 // Metric is the analysis of one metric name.
 type Metric struct {
 	Name string `json:"name"`
+	// Type is one of the source.Type constants, or empty when the source does
+	// not know it.
+	Type string `json:"type,omitempty"`
 	// Series is the metric's series count; Share is its part of
 	// Summary.TotalSeries.
 	Series uint64  `json:"series"`
@@ -211,7 +214,7 @@ func Build(in Input) Report {
 	hasOwners := false
 	for i := range stats {
 		m := &stats[i]
-		r.Metrics = append(r.Metrics, buildMetric(m, total, in.Estimator))
+		r.Metrics = append(r.Metrics, buildMetric(m, in.Stats.MetricTypes[m.Name], total, in.Estimator))
 		r.Findings = append(r.Findings, buildFindings(m, in.Heuristics)...)
 		if m.Owners != nil {
 			hasOwners = true
@@ -234,9 +237,10 @@ func Build(in Input) Report {
 	return r
 }
 
-func buildMetric(m *analyze.MetricStats, total uint64, est Estimator) Metric {
+func buildMetric(m *analyze.MetricStats, typ string, total uint64, est Estimator) Metric {
 	out := Metric{
 		Name:                    m.Name,
+		Type:                    typ,
 		Series:                  m.Series,
 		Share:                   ratio(m.Series, total),
 		Complete:                m.Complete,

@@ -150,12 +150,28 @@ func assertFixture(t *testing.T, r report.Report, want fixtures.Truth) {
 	}
 }
 
+// assertTypes checks the types of fixture metrics whose family the
+// exposition declares, including one a suffix derives from its family.
+func assertTypes(t *testing.T, r report.Report) {
+	t.Helper()
+	for name, want := range map[string]string{
+		"fixture_uuid_requests_total":             "counter",
+		"fixture_queue_depth":                     "gauge",
+		"fixture_request_duration_seconds_bucket": "histogram",
+	} {
+		if m, _ := metric(r, name); m.Type != want {
+			t.Errorf("%s: type = %q, want %q", name, m.Type, want)
+		}
+	}
+}
+
 func TestScrape(t *testing.T) {
 	want := truth(t)
 
 	r := analyze(t, "--source", "scrape", "--target", env(t, "E2E_SCRAPE_URL"))
 
 	assertFixture(t, r, want)
+	assertTypes(t, r)
 	if len(r.Metrics) != len(want.Metrics) || r.Summary.TotalSeries != uint64(want.Series) {
 		t.Errorf("metrics = %d, total = %d, want %d and %d", len(r.Metrics), r.Summary.TotalSeries, len(want.Metrics), want.Series)
 	}
@@ -170,6 +186,7 @@ func TestPrometheus(t *testing.T) {
 	r := analyze(t, "--source", "prom-api", "--target", env(t, "E2E_PROMETHEUS_URL"), "--limit", "0")
 
 	assertFixture(t, r, want)
+	assertTypes(t, r)
 	if r.Source.Backend != "prometheus" || r.Source.BackendVersion == "" {
 		t.Errorf("source = %+v", r.Source)
 	}
@@ -238,6 +255,8 @@ func TestVictoriaMetrics(t *testing.T) {
 	r := analyze(t, "--source", "prom-api", "--target", env(t, "E2E_VICTORIAMETRICS_URL"), "--limit", "0")
 
 	assertFixture(t, r, want)
+	// VictoriaMetrics keeps the metadata of imported expositions too.
+	assertTypes(t, r)
 	if r.Source.Backend != "victoriametrics" {
 		t.Errorf("backend = %q", r.Source.Backend)
 	}
@@ -272,13 +291,14 @@ func TestVictoriaMetricsPathPrefix(t *testing.T) {
 }
 
 func TestTopAndFix(t *testing.T) {
+	// --strict: a run against a healthy backend must be clean enough for CI.
 	for _, target := range []string{env(t, "E2E_PROMETHEUS_URL"), env(t, "E2E_VICTORIAMETRICS_URL")} {
-		stdout, stderr, code := execute(t, "top", "--source", "prom-api", "--target", target, "--pricing", "datadog")
+		stdout, stderr, code := execute(t, "top", "--source", "prom-api", "--target", target, "--pricing", "datadog", "--strict")
 		if code != cli.ExitOK || !strings.Contains(stdout, "RANK") || !strings.Contains(stdout, "fixture_") {
 			t.Errorf("top %s: exit %d\n%s\n%s", target, code, stdout, stderr)
 		}
 
-		stdout, stderr, code = execute(t, "fix", "fixture_path_requests_total", "--source", "prom-api", "--target", target)
+		stdout, stderr, code = execute(t, "fix", "fixture_path_requests_total", "--source", "prom-api", "--target", target, "--strict")
 		if code != cli.ExitOK || !strings.Contains(stdout, "metric_relabel_configs:") || !strings.Contains(stdout, ":id") {
 			t.Errorf("fix %s: exit %d\n%s\n%s", target, code, stdout, stderr)
 		}

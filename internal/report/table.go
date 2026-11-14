@@ -31,8 +31,8 @@ func WriteAnalyze(w io.Writer, r Report, rows int) error {
 	}
 	for i := range shown {
 		m := &shown[i]
-		fmt.Fprintf(bw, "\n#%d %s  %s series (%s)  %s/month%s\n",
-			i+1, name(m.Name), output.Count(m.Series), output.Percent(m.Share),
+		fmt.Fprintf(bw, "\n#%d %s%s  %s series (%s)  %s/month%s\n",
+			i+1, name(m.Name), typeNote(m.Type), output.Count(m.Series), output.Percent(m.Share),
 			output.USD(m.EstimatedMonthlyCostUSD), incompleteNote(m))
 		if len(m.Labels) == 0 {
 			fmt.Fprintln(bw, "(no labels)")
@@ -169,6 +169,14 @@ func approx(estimated bool) string {
 		return "~"
 	}
 	return ""
+}
+
+// typeNote shows a known metric type next to the metric name.
+func typeNote(typ string) string {
+	if typ == "" {
+		return ""
+	}
+	return " (" + name(typ) + ")"
 }
 
 func incompleteNote(m *Metric) string {

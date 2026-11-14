@@ -32,9 +32,9 @@ func TestStream_RedirectsAreNotFollowed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "HTTP 303 See Other") {
 		t.Fatalf("err = %v; want the redirect reported as an HTTP error", err)
 	}
-	want := []string{"buildinfo", "tsdb", "series down", "series up"}
+	want := []string{"buildinfo", "tsdb", "metadata", "series down", "series up"}
 	got := f.keys()
-	slices.Sort(got[2:])
+	slices.Sort(got[3:])
 	if !slices.Equal(got, want) {
 		t.Errorf("calls = %q; want %q", got, want)
 	}
@@ -171,7 +171,7 @@ func TestStream_SummaryMaxInFlightIsConcurrency(t *testing.T) {
 	if p := peak.Load(); p > 2 {
 		t.Errorf("peak in-flight requests = %d; want at most 2", p)
 	}
-	if got := len(f.requests()); got != 2+6*3 {
-		t.Errorf("sent %d requests; want %d", got, 2+6*3)
+	if got := len(f.requests()); got != 3+6*3 {
+		t.Errorf("sent %d requests; want %d", got, 3+6*3)
 	}
 }

@@ -5,7 +5,71 @@
 // per metric. Consumers implement Sink and do not care which backend ran.
 package source
 
-import "context"
+import (
+	"context"
+	"slices"
+	"strings"
+)
+
+// Metric types, in OpenMetrics terms.
+const (
+	TypeCounter        = "counter"
+	TypeGauge          = "gauge"
+	TypeHistogram      = "histogram"
+	TypeGaugeHistogram = "gaugehistogram"
+	TypeSummary        = "summary"
+	TypeInfo           = "info"
+	TypeStateSet       = "stateset"
+)
+
+// typeSuffixes lists, per suffix of a series name, the family types whose
+// samples carry it (OpenMetrics 1.0). No name ends in two of them.
+var typeSuffixes = []struct {
+	suffix string
+	types  []string
+}{
+	{"_bucket", []string{TypeHistogram, TypeGaugeHistogram}},
+	{"_sum", []string{TypeHistogram, TypeSummary}},
+	{"_count", []string{TypeHistogram, TypeSummary}},
+	{"_gsum", []string{TypeGaugeHistogram}},
+	{"_gcount", []string{TypeGaugeHistogram}},
+	{"_total", []string{TypeCounter}},
+	{"_created", []string{TypeCounter, TypeHistogram, TypeSummary}},
+	{"_info", []string{TypeInfo}},
+}
+
+// TypeOf returns the type of a series name given the declared types of
+// metric families, or "" when unknown.
+//
+// A family named exactly metric wins. Otherwise the name may derive from a
+// family by a suffix, which counts only when that family's type produces it:
+// "x_bucket" is a histogram only if "x" is one. A declared value that is not
+// one of the Type constants, such as "unknown", counts as no declaration.
+func TypeOf(families map[string]string, metric string) string {
+	if t := declared(families, metric); t != "" {
+		return t
+	}
+	for _, s := range typeSuffixes {
+		family, found := strings.CutSuffix(metric, s.suffix)
+		if !found {
+			continue
+		}
+		if t := declared(families, family); slices.Contains(s.types, t) {
+			return t
+		}
+		return ""
+	}
+	return ""
+}
+
+// declared returns the family's type if it is one of the Type constants.
+func declared(families map[string]string, family string) string {
+	switch t := families[family]; t {
+	case TypeCounter, TypeGauge, TypeHistogram, TypeGaugeHistogram, TypeSummary, TypeInfo, TypeStateSet:
+		return t
+	}
+	return ""
+}
 
 // Label is one name/value pair of a series.
 type Label struct {
@@ -83,6 +147,9 @@ type Stats struct {
 	// TotalSeries is the backend-wide active series count, or 0 when the
 	// backend does not report one.
 	TotalSeries uint64
+	// MetricTypes maps a metric name, as in Series.Metric, to its type. A
+	// metric of unknown type has no entry; nil when the source knows no types.
+	MetricTypes map[string]string
 	// Warnings are non-fatal problems worth showing to the user.
 	Warnings []string
 }

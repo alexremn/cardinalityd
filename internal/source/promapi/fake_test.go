@@ -64,6 +64,8 @@ func (r *request) key() string {
 	switch {
 	case r.Route == "/api/v1/status/buildinfo":
 		return "buildinfo"
+	case r.Route == "/api/v1/metadata":
+		return "metadata"
 	case r.Route == "/api/v1/status/tsdb":
 		k := "tsdb"
 		if m := r.Query.Get("match[]"); m != "" {

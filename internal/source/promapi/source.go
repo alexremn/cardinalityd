@@ -197,6 +197,8 @@ func (s *Source) Stream(ctx context.Context, sink source.Sink) (source.Stats, er
 	if err != nil || len(targets) == 0 {
 		return stats, err
 	}
+	// Sent before the workers start, so it never adds to their requests.
+	stats.MetricTypes = s.metricTypes(ctx, targets)
 	now := s.opts.Now()
 	w := window{start: unixSeconds(now.Add(-s.opts.Lookback)), end: unixSeconds(now)}
 	work := s.seriesStrategy(w)

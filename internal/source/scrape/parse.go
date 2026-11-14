@@ -44,6 +44,7 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 		seen       = make(map[uint64]struct{})
 		digest     xxhash.Digest
 		duplicates uint64
+		types      = newTypeIndex()
 	)
 	for i := 0; ; i++ {
 		if i%ctxCheckEvery == 0 {
@@ -61,10 +62,15 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 			if stats.TotalSeries == 0 {
 				stats.Warnings = append(stats.Warnings, "the exposition contains no series")
 			}
+			stats.MetricTypes = types.resolve()
 			return stats, nil
 		}
 		if err != nil {
 			return stats, fmt.Errorf("parse exposition: %w", quotedError{err})
+		}
+		if entry == textparse.EntryType {
+			types.declare(p.Type())
+			continue
 		}
 		if entry != textparse.EntrySeries && entry != textparse.EntryHistogram {
 			continue
@@ -81,6 +87,7 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 			continue
 		}
 		seen[key] = struct{}{}
+		types.see(series.Metric)
 		if err := sink.Series(series); err != nil {
 			return stats, err
 		}

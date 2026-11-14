@@ -23,6 +23,9 @@ const (
 	ExitOK    = 0
 	ExitError = 1
 	ExitUsage = 2
+	// ExitIncomplete means --strict and a report, already written, with
+	// warnings or incomplete metrics.
+	ExitIncomplete = 3
 )
 
 // IO is the process environment a command runs in.
@@ -46,6 +49,20 @@ func usagef(format string, args ...any) error {
 	return usageError{err: fmt.Errorf(format, args...)}
 }
 
+// incompleteError fails a --strict run whose output has been written.
+type incompleteError struct{ warnings, incomplete uint64 }
+
+func (e incompleteError) Error() string {
+	var parts []string
+	if e.warnings > 0 {
+		parts = append(parts, output.Plural(e.warnings, "warning"))
+	}
+	if e.incomplete > 0 {
+		parts = append(parts, output.Plural(e.incomplete, "incomplete metric"))
+	}
+	return "--strict: the report has " + strings.Join(parts, " and ")
+}
+
 // Execute runs the command line and returns the process exit code.
 func Execute(ctx context.Context, args []string, streams IO) int {
 	root := newRoot(streams)
@@ -59,6 +76,10 @@ func Execute(ctx context.Context, args []string, streams IO) int {
 	// terminal raw.
 	for line := range strings.SplitSeq(err.Error(), "\n") {
 		fmt.Fprintf(streams.Stderr, "error: %s\n", output.Sanitize(line))
+	}
+	var incomplete incompleteError
+	if errors.As(err, &incomplete) {
+		return ExitIncomplete
 	}
 	var usage usageError
 	if errors.As(err, &usage) {
@@ -102,6 +123,25 @@ func printWarnings(w io.Writer, warnings []string) {
 	}
 }
 
+// strictly applies --strict once the output is written: a report with
+// warnings or incomplete metrics becomes an incompleteError. A failed write
+// is returned as it is.
+func (o *options) strictly(written error, warnings []string, metrics []report.Metric) error {
+	if written != nil || !o.strict {
+		return written
+	}
+	var incomplete uint64
+	for i := range metrics {
+		if !metrics[i].Complete {
+			incomplete++
+		}
+	}
+	if len(warnings) == 0 && incomplete == 0 {
+		return nil
+	}
+	return incompleteError{warnings: uint64(len(warnings)), incomplete: incomplete}
+}
+
 // usageArgs makes argument-count mistakes exit with the usage code.
 func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
@@ -133,9 +173,9 @@ func newAnalyze(streams IO) *cobra.Command {
 			}
 			if o.format == formatJSON {
 				printWarnings(streams.Stderr, r.Warnings)
-				return output.WriteJSON(streams.Stdout, r)
+				return o.strictly(output.WriteJSON(streams.Stdout, r), r.Warnings, r.Metrics)
 			}
-			return report.WriteAnalyze(streams.Stdout, r, o.analyzeRows())
+			return o.strictly(report.WriteAnalyze(streams.Stdout, r, o.analyzeRows()), r.Warnings, r.Metrics)
 		},
 	}
 	o.register(cmd.Flags(), true)
@@ -156,9 +196,9 @@ func newTop(streams IO) *cobra.Command {
 			}
 			if o.format == formatJSON {
 				printWarnings(streams.Stderr, r.Warnings)
-				return output.WriteJSON(streams.Stdout, r)
+				return o.strictly(output.WriteJSON(streams.Stdout, r), r.Warnings, r.Metrics)
 			}
-			return report.WriteTop(streams.Stdout, r, o.limit)
+			return o.strictly(report.WriteTop(streams.Stdout, r, o.limit), r.Warnings, r.Metrics)
 		},
 	}
 	o.register(cmd.Flags(), true)
@@ -194,7 +234,7 @@ are also part of 'analyze --format json'.`,
 					"metric %q is incomplete: only part of its series was analysed, so findings may be missing", metric))
 			}
 			printWarnings(streams.Stderr, warnings)
-			return fix.WriteYAML(streams.Stdout, metric, report.Suggestions(r, metric))
+			return o.strictly(fix.WriteYAML(streams.Stdout, metric, report.Suggestions(r, metric)), warnings, r.Metrics)
 		},
 	}
 	o.register(cmd.Flags(), false)

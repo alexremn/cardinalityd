@@ -63,7 +63,7 @@ func TestStream_VictoriaMetricsSummary(t *testing.T) {
 		t.Errorf("summary strategy delivered series %v / ends %v", sink.series, sink.ends)
 	}
 	wantKeys := []string{
-		"buildinfo", "tsdb", "tsdb probe_big_total",
+		"buildinfo", "tsdb", "metadata", "tsdb probe_big_total",
 		"tsdb probe_big_total focus=code", "values code",
 		"tsdb probe_big_total focus=path", "values path",
 	}
@@ -91,6 +91,7 @@ func TestStream_VictoriaMetricsExactRequests(t *testing.T) {
 	want := []struct{ path, query string }{
 		{"/vm/api/v1/status/buildinfo", ""},
 		{"/vm/api/v1/status/tsdb", "limit=10&topN=10"},
+		{"/vm/api/v1/metadata", "limit=10000&limit_per_metric=1"},
 		{"/vm/api/v1/status/tsdb", "match%5B%5D=" + escQ(sel) + "&topN=150"},
 		{"/vm/api/v1/status/tsdb", "focusLabel=code&match%5B%5D=" + escQ(sel) + "&topN=150"},
 		{"/vm/api/v1/label/code/values", "end=" + endUnix + "&limit=7&match%5B%5D=" + escQ(sel) + "&start=" + startUnix},
@@ -174,7 +175,7 @@ func TestStream_SummaryEdgeCases(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := f.keys()[2:]; !slices.Equal(got, tt.wantKeys) {
+			if got := f.keys()[3:]; !slices.Equal(got, tt.wantKeys) {
 				t.Errorf("calls = %q; want %q", got, tt.wantKeys)
 			}
 			if tt.wantSummary != (len(sink.summaries) == 1) {
@@ -259,8 +260,8 @@ func TestStream_SummaryCapsHostileLists(t *testing.T) {
 	if want := []string{`metric "m": at least 100 labels; only those the backend listed were analysed`}; !slices.Equal(stats.Warnings, want) {
 		t.Errorf("warnings = %q; want %q", stats.Warnings, want)
 	}
-	if n := len(f.requests()); n != 2+1+100 {
-		t.Errorf("sent %d requests; want %d", n, 2+1+100)
+	if n := len(f.requests()); n != 3+1+100 {
+		t.Errorf("sent %d requests; want %d", n, 3+1+100)
 	}
 	labels := sink.summaries[0].Labels
 	if len(labels) != 100 || len(labels[0].Top) != 100 {

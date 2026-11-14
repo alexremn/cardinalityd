@@ -3,7 +3,7 @@ Series:   2,000 total, 1,160 analyzed in 3 metrics
 Cost:     $11.60/month estimated for the analyzed series (test-provider, price data of 2026-11-14)
 Findings: 1
 
-#1 app_requests_total  1,000 series (50.0%)  $10.00/month
+#1 app_requests_total (counter)  1,000 series (50.0%)  $10.00/month
 LABEL       DISTINCT  SERIES  ENTROPY  TOP VALUES
 request_id     1,000   1,000     1.00  0b0d3c8e-1f6a-4a52-9d55… (1), 3a1f9f42-77c1-4d0b-8a3e… (1)
 code               2   1,000     0.05  200 (900), 500 (100)

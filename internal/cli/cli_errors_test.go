@@ -191,9 +191,14 @@ func TestVersionAndHelp(t *testing.T) {
 		}
 	}
 	help := run(t, "", nil, "analyze", "--help").stdout
-	for _, flag := range []string{"--source", "--target", "--format", "--limit", "--pricing", "--teams", "--concurrency", envBearerToken} {
+	for _, flag := range []string{"--source", "--target", "--format", "--limit", "--pricing", "--teams", "--concurrency", "--strict", envBearerToken} {
 		if !strings.Contains(help, flag) {
 			t.Errorf("analyze --help does not mention %s", flag)
+		}
+	}
+	for _, command := range []string{"top", "fix"} {
+		if help := run(t, "", nil, command, "--help").stdout; !strings.Contains(help, "--strict") {
+			t.Errorf("%s --help does not mention --strict", command)
 		}
 	}
 }

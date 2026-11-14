@@ -68,7 +68,7 @@ func TestStream_SummaryShortcutUsesLabelValuePairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantKeys := []string{"buildinfo", "tsdb", "tsdb api_requests_total", "tsdb api_requests_total focus=user_id", "values user_id"}
+	wantKeys := []string{"buildinfo", "tsdb", "metadata", "tsdb api_requests_total", "tsdb api_requests_total focus=user_id", "values user_id"}
 	if got := f.keys(); !slices.Equal(got, wantKeys) {
 		t.Errorf("calls = %q\nwant    %q", got, wantKeys)
 	}
@@ -84,7 +84,7 @@ func TestStream_SummaryShortcutUsesLabelValuePairs(t *testing.T) {
 			t.Errorf("%s Top = %+v; want what focusLabel returns: %+v", l.Name, l.Top, want)
 		}
 	}
-	if n := len(f.requests()); n > 2+1*(1+2*minSummaryTopN) {
+	if n := len(f.requests()); n > 3+1*(1+2*minSummaryTopN) {
 		t.Errorf("%d requests exceed the documented worst case", n)
 	}
 }
@@ -161,7 +161,7 @@ func TestStream_SummaryShortcutFallbacks(t *testing.T) {
 			if err != nil || len(stats.Warnings) != 0 || len(sink.summaries) != 1 {
 				t.Fatalf("Stream = %v, warnings %q, summaries %+v", err, stats.Warnings, sink.summaries)
 			}
-			if got := f.keys()[2:]; !slices.Equal(got, tt.wantKeys) {
+			if got := f.keys()[3:]; !slices.Equal(got, tt.wantKeys) {
 				t.Errorf("calls = %q; want %q", got, tt.wantKeys)
 			}
 			got := map[string][]source.ValueCount{}

@@ -26,6 +26,7 @@
   "metrics": [
     {
       "name": "fixture_http_requests_total",
+      "type": "counter",
       "series": 120,
       "share": 0.246407,
       "complete": true,
@@ -143,6 +144,7 @@
     },
     {
       "name": "fixture_request_duration_seconds_bucket",
+      "type": "histogram",
       "series": 72,
       "share": 0.147844,
       "complete": true,
@@ -254,6 +256,7 @@
     },
     {
       "name": "fixture_cpu_seconds_total",
+      "type": "counter",
       "series": 64,
       "share": 0.131417,
       "complete": true,
@@ -355,6 +358,7 @@
     },
     {
       "name": "fixture_hex_spans_total",
+      "type": "counter",
       "series": 30,
       "share": 0.061602,
       "complete": true,
@@ -451,6 +455,7 @@
     },
     {
       "name": "fixture_ip_connections",
+      "type": "gauge",
       "series": 30,
       "share": 0.061602,
       "complete": true,
@@ -547,6 +552,7 @@
     },
     {
       "name": "fixture_numeric_orders_total",
+      "type": "counter",
       "series": 30,
       "share": 0.061602,
       "complete": true,
@@ -643,6 +649,7 @@
     },
     {
       "name": "fixture_path_requests_total",
+      "type": "counter",
       "series": 30,
       "share": 0.061602,
       "complete": true,
@@ -739,6 +746,7 @@
     },
     {
       "name": "fixture_pod_restarts_total",
+      "type": "counter",
       "series": 30,
       "share": 0.061602,
       "complete": true,
@@ -835,6 +843,7 @@
     },
     {
       "name": "fixture_timestamp_events_total",
+      "type": "counter",
       "series": 30,
       "share": 0.061602,
       "complete": true,
@@ -931,6 +940,7 @@
     },
     {
       "name": "fixture_uuid_requests_total",
+      "type": "counter",
       "series": 30,
       "share": 0.061602,
       "complete": true,
@@ -1027,6 +1037,7 @@
     },
     {
       "name": "fixture_queue_depth",
+      "type": "gauge",
       "series": 8,
       "share": 0.016427,
       "complete": true,
@@ -1087,6 +1098,7 @@
     },
     {
       "name": "fixture_request_duration_seconds_count",
+      "type": "histogram",
       "series": 6,
       "share": 0.01232,
       "complete": true,
@@ -1137,6 +1149,7 @@
     },
     {
       "name": "fixture_request_duration_seconds_sum",
+      "type": "histogram",
       "series": 6,
       "share": 0.01232,
       "complete": true,
@@ -1187,6 +1200,7 @@
     },
     {
       "name": "fixture_build_info",
+      "type": "gauge",
       "series": 1,
       "share": 0.002053,
       "complete": true,

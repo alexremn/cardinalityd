@@ -63,6 +63,37 @@ type fakeBackend struct {
 	// one that is listed but has no series in the queried window.
 	failSeriesFor  string
 	emptySeriesFor string
+	// families is what /api/v1/metadata lists, family name to type; nil
+	// answers 404, like a backend without the endpoint.
+	families map[string]string
+}
+
+// declaredTypes reads the TYPE lines of a text exposition, which is what a
+// backend that scraped it lists as metadata.
+func declaredTypes(text string) map[string]string {
+	out := map[string]string{}
+	for line := range strings.SplitSeq(text, "\n") {
+		if f := strings.Fields(line); len(f) == 4 && f[0] == "#" && f[1] == "TYPE" {
+			out[f[2]] = f[3]
+		}
+	}
+	return out
+}
+
+func (f *fakeBackend) metadata(w http.ResponseWriter, r *http.Request) {
+	f.record(r)
+	if q := r.URL.Query(); q.Get("limit") == "" || q.Get("limit_per_metric") == "" {
+		f.t.Errorf("metadata query must be bounded: %s", r.URL.RawQuery)
+	}
+	if f.families == nil {
+		http.NotFound(w, r)
+		return
+	}
+	data := make(map[string][]map[string]string, len(f.families))
+	for family, typ := range f.families {
+		data[family] = []map[string]string{{"type": typ, "unit": "", "help": ""}}
+	}
+	writeJSON(w, http.StatusOK, success(data))
 }
 
 func newFakeBackend(t *testing.T, series []source.Series) *fakeBackend {
@@ -153,6 +184,7 @@ func (f *fakeBackend) prometheus() *httptest.Server {
 		f.record(r)
 		writeJSON(w, http.StatusOK, success(map[string]string{"version": "3.16.0"}))
 	})
+	mux.HandleFunc("GET /api/v1/metadata", f.metadata)
 	mux.HandleFunc("GET /api/v1/status/tsdb", func(w http.ResponseWriter, r *http.Request) {
 		f.record(r)
 		limit, err := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -221,6 +253,7 @@ func (f *fakeBackend) victoriaMetrics() *httptest.Server {
 		f.record(r)
 		writeJSON(w, http.StatusOK, success(map[string]string{"version": "2.24.0"}))
 	})
+	mux.HandleFunc("GET /api/v1/metadata", f.metadata)
 	mux.HandleFunc("GET /api/v1/status/tsdb", func(w http.ResponseWriter, r *http.Request) {
 		if err := r.ParseForm(); err != nil {
 			f.t.Errorf("tsdb: %v", err)

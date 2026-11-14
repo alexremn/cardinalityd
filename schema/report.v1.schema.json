@@ -90,6 +90,7 @@
       "required": ["name", "series", "share", "complete", "estimated_monthly_cost_usd", "labels"],
       "properties": {
         "name": {"type": "string"},
+        "type": {"enum": ["counter", "gauge", "histogram", "gaugehistogram", "summary", "info", "stateset"], "description": "The metric's type in OpenMetrics terms, as declared to the source. Absent when the source does not know it."},
         "series": {"$ref": "#/$defs/count"},
         "share": {"$ref": "#/$defs/ratio", "description": "Part of summary.total_series."},
         "complete": {"type": "boolean", "description": "False when the metric's series were cut at the per-metric limit or could not be fetched. The label statistics then describe the subset that was received, which may be empty, and series is the count the backend lists for the metric."},

@@ -90,16 +90,17 @@ Series:   14,277 total, 6,000 analyzed in 3 metrics
 Cost:     $0.40/month estimated for the analyzed series (selfhosted, price data of 2026-11-14)
 Findings: 3
 
-#1 fixture_hex_spans_total  2,000 series (14.0%)  $0.13/month
+#1 fixture_hex_spans_total (counter)  2,000 series (14.0%)  $0.13/month
 LABEL     DISTINCT  SERIES  ENTROPY  TOP VALUES
 trace_id     2,000   2,000    ~1.00  003595a9a2f7f89ccd7b69c… (1), 005218c8a90619439240a67… (1), 0071c672a4562dcd0404658… (1), …
 env              3   2,000     0.14  prod (667), staging (667), dev (666)
 …
 ```
 
-For every label: distinct values, how many of the metric's series carry it,
-an entropy score from 0 (one value everywhere) to 1 (a different value on
-every series), and its top values by series. `~` marks an estimate.
+The metric's type follows its name when the source declares it. For every
+label: distinct values, how many of the metric's series carry it, an entropy
+score from 0 (one value everywhere) to 1 (a different value on every series),
+and its top values by series. `~` marks an estimate.
 
 ### `fix` — what to change
 
@@ -146,6 +147,10 @@ cardinalityd analyze --source scrape --target http://app:8080/metrics --format j
   changes the version.
 - Every finding carries its `suggested_fix`, including the relabel rules
   `fix` prints.
+- A metric's `type` (`counter`, `gauge`, `histogram`, `gaugehistogram`,
+  `summary`, `info` or `stateset`) is there when the source declares it:
+  the `# TYPE` lines of a scrape, `/api/v1/metadata` on the API. A series
+  such as `x_bucket` takes the type of its family `x`.
 - `complete`, `distinct_values_exact` and `distribution_exact` say which
   numbers are partial or estimated. `warnings` lists everything that makes
   the report less than it appears; with JSON on stdout they are also printed
@@ -227,6 +232,7 @@ usually a typo.
 | Distinct values | exact up to 100k per label, estimated above | exact |
 | Top values, entropy | exact up to 100k values per label | exact up to 100 values per label, entropy estimated above |
 | Ownership (`--teams`) | yes | no — series are not exposed |
+| Metric type | from `/api/v1/metadata`, at most 10,000 families | the same; gauge histograms have none |
 | Large metrics | cut at `--max-series-per-metric` (1M) and marked incomplete | no cut |
 
 VictoriaMetrics refuses to list the series of any metric larger than its
@@ -304,11 +310,15 @@ them. The ones you will reach for:
 | `--timeout` | `2m` | wait for response headers, or for more of a body |
 | `--max-duration` | `1h` | stop the whole run after this long |
 | `--memory-limit` | `512` | MiB the analysis may retain |
+| `--strict` | off | after the output, exit `3` if the report has warnings or incomplete metrics |
 | `--config` | | YAML file of defaults, keyed by flag name; the command line wins |
 
-Exit codes: `0` a report was produced, `1` failure, `2` usage error. A report
-can be partial — one metric of twenty timed out, say — and still exit `0`:
-check `warnings` and `complete`. Asking for metrics of which none exists is a
+Exit codes: `0` a report was produced, `1` failure, `2` usage error, `3` the
+report was produced but has warnings or incomplete metrics and `--strict` was
+given. A report can be partial — one metric of twenty timed out, say — and
+still exit `0`: check `warnings` and `complete`, or pass `--strict` in CI.
+With `--strict` the output is the same, and stderr ends with a line that
+counts what made the run fail. Asking for metrics of which none exists is a
 failure. Findings do not change the exit code.
 
 ## Scale

@@ -21,15 +21,17 @@ decides something lives in an importable package under `internal/`;
 ```
 
 A source pushes series into a sink and knows nothing about analysis. The
-analyzer is a sink and knows nothing about HTTP. `report.Build` is a pure
-function from a snapshot to the public document; the table views and the
-`fix` output are renderings of that document.
+analyzer is a sink and knows nothing about HTTP. What a source knows about
+the run as a whole — the backend, its total, warnings, and each metric's
+declared type — it returns as `source.Stats` when the stream ends.
+`report.Build` is a pure function from a snapshot to the public document;
+the table views and the `fix` output are renderings of that document.
 
 ## Packages
 
 | Package | Role | Kind |
 |---|---|---|
-| `internal/source` | `Series`, `Sink`, `Source`: the contract between backends and consumers | generic |
+| `internal/source` | `Series`, `Sink`, `Source`, `Stats`: the contract between backends and consumers; `TypeOf` resolves a series name to its family's declared type | generic |
 | `internal/source/scrape` | reads one exposition from a URL, file or stdin | generic |
 | `internal/source/promapi` | reads a Prometheus-compatible HTTP API within fixed bounds | generic |
 | `internal/analyze` | per-label accumulators: exact counts, then HyperLogLog + Space-Saving | specific |
@@ -109,6 +111,12 @@ shape of the TSDB-status response, not from build information
   `focusLabel`). Distinct counts and top values are exact; entropy is an
   estimate when a label has more values than were returned, and ownership
   rules cannot be applied because no series are seen.
+
+Metric types come from the `# TYPE` lines of a scrape and, on both backends,
+from one `/api/v1/metadata` call before the per-metric calls. Both list
+families, so `source.TypeOf` maps a series name such as `x_bucket` to the
+family `x` when `x`'s type produces that suffix. The types are
+informational: a failed metadata call leaves them out without a warning.
 
 ## Trust boundaries
 

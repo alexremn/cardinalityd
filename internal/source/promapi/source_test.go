@@ -118,12 +118,13 @@ func TestStream_PrometheusExactRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := f.requests()
-	if len(reqs) != 3 {
-		t.Fatalf("requests = %v; want buildinfo, tsdb, series", f.keys())
+	if len(reqs) != 4 {
+		t.Fatalf("requests = %v; want buildinfo, tsdb, metadata, series", f.keys())
 	}
 	wantGets := []struct{ path, query string }{
 		{"/prom/api/v1/status/buildinfo", ""},
 		{"/prom/api/v1/status/tsdb", "limit=1&topN=1"},
+		{"/prom/api/v1/metadata", "limit=10000&limit_per_metric=1"},
 	}
 	for i, w := range wantGets {
 		r := reqs[i]
@@ -131,7 +132,7 @@ func TestStream_PrometheusExactRequests(t *testing.T) {
 			t.Errorf("request %d = %s %s?%s; want GET %s?%s", i, r.Method, r.EscapedPath, r.Query.Encode(), w.path, w.query)
 		}
 	}
-	series := reqs[2]
+	series := reqs[3]
 	wantForm := url.Values{
 		"match[]": {`{__name__="prometheus_http_requests_total"}`},
 		"start":   {startUnix},
@@ -192,13 +193,13 @@ func TestStream_BackendDetection(t *testing.T) {
 		wantKeys    []string
 	}{
 		{"prometheus", ok(promBuildInfo), promTSDB, BackendPrometheus, "3.16.0", 579,
-			[]string{"buildinfo", "tsdb", "series prometheus_http_requests_total"}},
+			[]string{"buildinfo", "tsdb", "metadata", "series prometheus_http_requests_total"}},
 		{"prometheus without buildinfo", reply{http.StatusInternalServerError, "oops"}, promTSDB, BackendPrometheus, "", 579,
-			[]string{"buildinfo", "tsdb", "series prometheus_http_requests_total"}},
+			[]string{"buildinfo", "tsdb", "metadata", "series prometheus_http_requests_total"}},
 		{"victoriametrics ignores fake version", ok(vmBuildInfo), vmTSDBGlobal, BackendVictoriaMetrics, "", 40003,
-			[]string{"buildinfo", "tsdb", "tsdb probe_big_total"}},
+			[]string{"buildinfo", "tsdb", "metadata", "tsdb probe_big_total"}},
 		{"unknown uses series strategy", ok(promBuildInfo), unknownTSDB, "", "", 0,
-			[]string{"buildinfo", "tsdb", "series m"}},
+			[]string{"buildinfo", "tsdb", "metadata", "series m"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

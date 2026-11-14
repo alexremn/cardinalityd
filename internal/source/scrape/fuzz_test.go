@@ -34,6 +34,24 @@ func (s *invariantSink) Series(series source.Series) error {
 	return s.recorder.Series(series)
 }
 
+// checkTypes fails unless every typed name was delivered and every type is
+// one of the source.Type constants.
+func checkTypes(t *testing.T, contentType string, types map[string]string, series []source.Series) {
+	t.Helper()
+	if types != nil && len(types) == 0 {
+		t.Fatalf("%s: empty, non-nil types", contentType)
+	}
+	delivered := map[string]bool{}
+	for _, s := range series {
+		delivered[s.Metric] = true
+	}
+	for name, typ := range types {
+		if !delivered[name] || source.TypeOf(map[string]string{name: typ}, name) != typ {
+			t.Fatalf("%s: type %q for %q, which was delivered: %v", contentType, typ, name, delivered[name])
+		}
+	}
+}
+
 func FuzzStream(f *testing.F) {
 	for _, seed := range []string{
 		"",
@@ -47,6 +65,7 @@ func FuzzStream(f *testing.F) {
 		"m{\"\xff\"=\"1\"} 1\n",
 		"bad{ 2\n",
 		"m{a=\"1\"} 1\nm{a=\"1\"} 2\n",
+		"# TYPE c counter\nc_total 1\nc_created 1\n# TYPE i info\ni_info 1\n# TYPE u unknown\nu 1\n# EOF\n",
 	} {
 		f.Add([]byte(seed))
 	}
@@ -82,6 +101,7 @@ func FuzzStream(f *testing.F) {
 				}
 				seen[line] = true
 			}
+			checkTypes(t, contentType, stats.MetricTypes, sink.series)
 		}
 	})
 }

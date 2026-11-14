@@ -28,6 +28,7 @@
   "metrics": [
     {
       "name": "app_requests_total",
+      "type": "counter",
       "series": 1000,
       "share": 0.5,
       "complete": true,

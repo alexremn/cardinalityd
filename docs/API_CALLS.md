@@ -68,20 +68,49 @@ VictoriaMetrics from its per-day inverted index. Neither touches samples.
 If this call fails, the run stops with an error unless metrics were named
 explicitly; then it continues with the series strategy and a warning.
 
-## 3. Per-metric calls
+## 3. Metadata
+
+`GET /api/v1/metadata?limit=10000&limit_per_metric=1`
+
+Sent once, after the TSDB status, and only when at least one metric was
+selected. Used only for each metric's `type` in the report. Help and unit
+are ignored, and so is every type other than `counter`, `gauge`,
+`histogram`, `gaugehistogram`, `summary`, `info` and `stateset` (`unknown`,
+for one). The backend lists metric families, so a series name takes the
+type of the family of the same name, or else is matched to its family by
+the OpenMetrics suffixes: `x_bucket` takes the type of `x` if `x` is a
+histogram or gauge histogram, `x_total` if `x` is a counter, and so on.
+Any failure, including a 404 from a backend without the endpoint,
+leaves the types out without a warning.
+
+`limit` caps the families listed and `limit_per_metric` the entries per
+family; when scrape targets declare a family differently, the first entry
+is used. With more than 10,000 families some metrics have no type:
+Prometheus lists an arbitrary 10,000, which can differ from one call to the
+next, and VictoriaMetrics the first 10,000 by name. VictoriaMetrics ignores
+`limit_per_metric` and keeps one entry per family anyway. It serves the
+endpoint by default (`-enableMetadata`), also for imported data, but spells
+the gauge histogram type `gauge histogram`, so gauge histograms have no type
+there.
+
+Cost: both answer from metadata held in memory (Prometheus from its scrape
+targets, VictoriaMetrics from its metadata store). Neither touches the index
+or samples.
+
+## 4. Per-metric calls
 
 Each metric is handled by one of `C` workers, one metric per worker at a time,
 and each worker sends its requests one after another. At most `C` requests are
-therefore in flight from the client at any moment, on top of none from steps 1
-and 2, which complete before step 3 starts.
+therefore in flight from the client at any moment, on top of none from
+sections 1 to 3, which complete before the workers start.
 
 A metric whose calls fail is reported with a warning. If the TSDB status in
-step 2 listed a series count for it, it also stays in the results with that
+section 2 listed a series count for it, it also stays in the results with that
 count, marked incomplete, so a metric too large to fetch does not drop out of
 the ranking. A listed metric that turns out to have no series is left out of
 the results with a warning that explains why.
 
-### 3a. Series strategy (Prometheus, or an unidentified backend)
+### 4a. Series strategy (Prometheus, or an unidentified backend)
 
 `POST /api/v1/series` with a form body:
 
@@ -121,7 +150,7 @@ every matching series. The tool still stops reading after the cap and closes
 the connection, but it cannot stop the server from having built the whole
 response.
 
-### 3b. Summary strategy (VictoriaMetrics)
+### 4b. Summary strategy (VictoriaMetrics)
 
 VictoriaMetrics rejects `/api/v1/series` with HTTP 422 when a selector matches
 more than `-search.maxSeries` (default 30 000) series, so large metrics are
@@ -168,7 +197,7 @@ The server-side limits that apply are `-search.maxTSDBStatusSeries` and
 `-search.maxLabelsAPISeries` and `-search.maxLabelsAPIDuration` for the label
 values call.
 
-All responses of the calls in sections 1, 2 and 3b are read through a
+All responses of the calls in sections 1, 2, 3 and 4b are read through a
 64 MiB limit.
 
 ## Worst-case request count
@@ -176,21 +205,22 @@ All responses of the calls in sections 1, 2 and 3b are read through a
 Series strategy:
 
 ```
-requests = 2 + M
+requests = 3 + M
 ```
 
 Summary strategy, with `L` the number of labels of a metric (at most `T`) and
 `F` the number of those not covered by the pairs (`F ≤ L`):
 
 ```
-requests = 2 + Σ over metrics (1 + F + labels needing a value sample)
-         ≤ 2 + Σ over metrics (1 + 2F)
-         ≤ 2 + M × (1 + 2T)
+requests = 3 + Σ over metrics (1 + F + labels needing a value sample)
+         ≤ 3 + Σ over metrics (1 + 2F)
+         ≤ 3 + M × (1 + 2T)
 ```
 
 With the defaults (`T` = 100) that is at most 201 requests per metric. A
 typical metric with 10 labels, 2 of them high-cardinality, costs 5. The
-default `--limit 20` run against Prometheus is 22 requests.
+default `--limit 20` run against Prometheus is 23 requests. A run that
+selects no metric stops after the first two.
 
 ## Never sent
 
@@ -198,12 +228,12 @@ default `--limit 20` run against Prometheus is 22 requests.
   samples are read.
 - No `match[]` without a metric-name equality matcher, and no regular
   expression over `__name__`.
-- No series, label values or TSDB status request without a server-side limit
-  or top-N, and no series or label values request without a time window.
-  (Build info takes no parameters and returns a constant.)
+- No series, label values, TSDB status or metadata request without a
+  server-side limit or top-N, and no series or label values request without
+  a time window. (Build info takes no parameters and returns a constant.)
 - No writes: no remote write, no `/api/v1/import`, no delete.
 - No admin API (`/api/v1/admin/...`, snapshots, reload, quit).
-- No `/api/v1/targets`, `/api/v1/metadata`, `/federate` or other endpoints.
+- No `/api/v1/targets`, `/federate` or other endpoints.
 - No followed redirects: a 3xx answer to any call is reported as an error.
 
 Server-provided text is bounded and has its control characters replaced
