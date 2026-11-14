@@ -67,7 +67,7 @@ func FuzzStream(f *testing.F) {
 			// left is the one for repeated series.
 			if err == nil {
 				for _, warning := range stats.Warnings {
-					if !strings.Contains(warning, "duplicate series ignored") {
+					if !strings.Contains(warning, "duplicate series ignored") && warning != "the exposition contains no series" {
 						t.Fatalf("%s: unexpected warning for a known content type: %q", contentType, warning)
 					}
 				}

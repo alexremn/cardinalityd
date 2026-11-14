@@ -170,7 +170,6 @@ func TestStream_LabelHandling(t *testing.T) {
 		{"summary", "# TYPE rpc_seconds summary\n" +
 			"rpc_seconds{quantile=\"0.5\"} 1\nrpc_seconds{quantile=\"0.99\"} 2\nrpc_seconds_sum 10\nrpc_seconds_count 5\n",
 			[]string{`rpc_seconds{quantile="0.5"}`, `rpc_seconds{quantile="0.99"}`, `rpc_seconds_sum{}`, `rpc_seconds_count{}`}},
-		{"empty exposition", "", []string{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -335,5 +334,20 @@ func TestStream_NoDuplicateWarningForUniqueSeries(t *testing.T) {
 	// Assert
 	if err != nil || len(stats.Warnings) != 0 {
 		t.Errorf("warnings = %q, err = %v, want none", stats.Warnings, err)
+	}
+}
+
+func TestStream_EmptyExpositionIsReported(t *testing.T) {
+	for _, body := range []string{"", "# HELP m Help.\n# TYPE m counter\n"} {
+		// Act
+		got, stats, err := streamStdin(t, body)
+
+		// Assert
+		if err != nil || len(got) != 0 {
+			t.Fatalf("%q: series %q, err %v", body, got, err)
+		}
+		if len(stats.Warnings) != 1 || stats.Warnings[0] != "the exposition contains no series" {
+			t.Errorf("%q: warnings = %q, want the empty exposition reported", body, stats.Warnings)
+		}
 	}
 }

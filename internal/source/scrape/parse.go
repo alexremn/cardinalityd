@@ -57,6 +57,10 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 				stats.Warnings = append(stats.Warnings, fmt.Sprintf(
 					"%d duplicate series ignored: a series can appear only once in an exposition", duplicates))
 			}
+			// An empty answer is valid, and is rarely what was meant.
+			if stats.TotalSeries == 0 {
+				stats.Warnings = append(stats.Warnings, "the exposition contains no series")
+			}
 			return stats, nil
 		}
 		if err != nil {
