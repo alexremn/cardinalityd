@@ -38,7 +38,7 @@ func WriteYAML(w io.Writer, metric string, suggestions []Suggestion) error {
 		if err != nil {
 			return err
 		}
-		out = append(out, alternatives...)
+		out = escapeUnprintable(append(out, alternatives...))
 	}
 	if _, err := w.Write(out); err != nil {
 		return fmt.Errorf("writing relabel config for metric %q: %w", metric, err)
@@ -168,18 +168,49 @@ func yamlRules(rules []RelabelConfig) []yamlRule {
 }
 
 // yamlString marshals like a string, except that a string containing a line
-// break is always double-quoted, with the break escaped. Left to yaml.v3,
-// such a string becomes a block scalar or keeps LS and PS raw: a block
-// scalar that starts with a break gets an indentation indicator that is
-// wrong inside nested collections, so it fails to parse or parses as another
-// value, and a raw LS or PS would end the line of a commented-out rule.
+// break or a non-printable character is always double-quoted. Left to
+// yaml.v3, a string with a break becomes a block scalar or keeps LS and PS
+// raw: a block scalar that starts with a break gets an indentation indicator
+// that is wrong inside nested collections, so it fails to parse or parses as
+// another value, and a raw LS or PS would end the line of a commented-out
+// rule. Double quotes are also the only style in which escapeUnprintable can
+// spell out the characters yaml.v3 leaves raw.
 type yamlString string
 
 func (s yamlString) MarshalYAML() (any, error) {
 	v := string(s)
-	if !utf8.ValidString(v) || !strings.ContainsAny(v, yamlBreaks) {
+	if !utf8.ValidString(v) || (!strings.ContainsAny(v, yamlBreaks) && !strings.ContainsFunc(v, unprintable)) {
 		// yaml.v3 picks the quoting, and base64-encodes invalid UTF-8.
 		return v, nil
 	}
 	return &yaml.Node{Kind: yaml.ScalarNode, Style: yaml.DoubleQuotedStyle, Value: v}, nil
+}
+
+func unprintable(r rune) bool { return !strconv.IsPrint(r) }
+
+// escapeUnprintable replaces the non-printable characters yaml.v3 writes raw
+// even in double quotes — bidi overrides, zero-width and other format
+// characters — with YAML escapes. Shown raw they could make a rule look as
+// if it named another label. yamlString puts every value that has one in
+// double quotes, and comments never contain one, so an escape is valid
+// wherever such a character is found. Line feeds are the document's own.
+func escapeUnprintable(doc []byte) []byte {
+	raw := func(r rune) bool { return r != '\n' && unprintable(r) }
+	first := bytes.IndexFunc(doc, raw)
+	if first < 0 {
+		return doc
+	}
+	out := make([]byte, 0, len(doc)+64)
+	out = append(out, doc[:first]...)
+	for _, r := range string(doc[first:]) {
+		switch {
+		case !raw(r):
+			out = utf8.AppendRune(out, r)
+		case r > 0xffff:
+			out = fmt.Appendf(out, `\U%08X`, r)
+		default:
+			out = fmt.Appendf(out, `\u%04X`, r)
+		}
+	}
+	return out
 }

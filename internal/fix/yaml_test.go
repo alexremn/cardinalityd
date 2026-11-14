@@ -5,11 +5,15 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/alexremn/cardinalityd/internal/heuristics"
 )
 
 // decodeStrict parses WriteYAML output and fails unless it is exactly one
@@ -269,5 +273,36 @@ func TestWriteYAML_ReportsWriteErrors(t *testing.T) {
 		if err := WriteYAML(failingWriter{}, "m", s); !errors.Is(err, errWrite) {
 			t.Errorf("%s: err = %v, want %v", name, err, errWrite)
 		}
+	}
+}
+
+func TestWriteYAML_InvisibleCharactersAreSpelledOut(t *testing.T) {
+	// Arrange: a bidi override, a zero-width space, an isolate and a tag
+	// character outside the BMP. Shown raw, they could make the rule look as
+	// if it named another label.
+	label := "team\u202e\u200b\u2066x\U000e0001"
+	metric := "m\u202ex"
+	f := heuristics.Finding{Heuristic: heuristics.UUID, Confidence: 0.9, Action: heuristics.ActionDropLabel}
+
+	// Act
+	out := writeYAML(t, metric, Suggest(metric, label, f))
+
+	// Assert
+	for _, r := range out {
+		if r != '\n' && !strconv.IsPrint(r) {
+			t.Errorf("output contains raw %U:\n%q", r, out)
+		}
+	}
+	for _, want := range []string{`\u202E`, `\u200B`, `\u2066`, `\U000E0001`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks the escape %s:\n%s", want, out)
+		}
+	}
+	rules := decodeStrict(t, out)
+	if len(rules) != 1 || rules[0].TargetLabel != label {
+		t.Errorf("the escaped rule does not decode to the original label: %+v", rules)
+	}
+	if alt := uncommentAlternative(t, out); len(alt) != 1 || alt[0].Regex != regexp.QuoteMeta(metric) {
+		t.Errorf("the commented alternative does not decode to the original metric: %+v", alt)
 	}
 }
