@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/alexremn/cardinalityd/internal/config"
+	"github.com/alexremn/cardinalityd/internal/report"
 )
 
 func TestCredentials(t *testing.T) {
@@ -94,31 +95,42 @@ func TestCredentials(t *testing.T) {
 }
 
 func TestConfigFile(t *testing.T) {
-	text, truth := fixture(t, 30)
+	text, _ := fixture(t, 30)
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "cardinalityd.yaml")
-	writeFile(t, cfg, "source: scrape\ntarget: \"-\"\nformat: json\nlimit: 2\npricing: datadog\nignore-label: [request_id, trace_id]\n")
+	writeFile(t, cfg, "source: scrape\ntarget: \"-\"\nformat: json\ntop-k: 2\npricing: datadog\nignore-label: [request_id, trace_id]\nconcurrency: 2\n")
+	maxTop := func(r report.Report) int {
+		longest := 0
+		for _, m := range r.Metrics {
+			for _, l := range m.Labels {
+				longest = max(longest, len(l.TopValues))
+			}
+		}
+		return longest
+	}
 
 	t.Run("provides defaults", func(t *testing.T) {
+		// mustRun also proves that settings from a file are not reported as
+		// flags without effect: one file may serve scrape and API runs.
 		r := decode(t, mustRun(t, text, "analyze", "--config", cfg))
 
-		if len(r.Metrics) != 2 || r.Pricing.Provider != "datadog" {
-			t.Errorf("metrics = %d, pricing = %q", len(r.Metrics), r.Pricing.Provider)
+		if maxTop(r) != 2 || r.Pricing.Provider != "datadog" {
+			t.Errorf("top values = %d, pricing = %q", maxTop(r), r.Pricing.Provider)
 		}
-	})
-	t.Run("the command line wins", func(t *testing.T) {
-		r := decode(t, mustRun(t, text, "analyze", "--config", cfg, "--limit", "0", "--pricing", "grafana-cloud"))
-
-		if len(r.Metrics) != len(truth.Metrics) || r.Pricing.Provider != "grafana-cloud" {
-			t.Errorf("metrics = %d, pricing = %q", len(r.Metrics), r.Pricing.Provider)
-		}
-		for _, f := range r.Findings {
-			if f.Label == "request_id" || f.Label == "trace_id" {
-				t.Errorf("finding on %s although the file ignores it", f.Label)
+		for i := range r.Findings {
+			if label := r.Findings[i].Label; label == "request_id" || label == "trace_id" {
+				t.Errorf("finding on %s although the file ignores it", label)
 			}
 		}
 		if len(r.Findings) != 5 {
 			t.Errorf("findings = %d, want the 5 not ignored", len(r.Findings))
+		}
+	})
+	t.Run("the command line wins", func(t *testing.T) {
+		r := decode(t, mustRun(t, text, "analyze", "--config", cfg, "--top-k", "5", "--pricing", "grafana-cloud"))
+
+		if maxTop(r) != 5 || r.Pricing.Provider != "grafana-cloud" {
+			t.Errorf("top values = %d, pricing = %q", maxTop(r), r.Pricing.Provider)
 		}
 	})
 	t.Run("unknown key", func(t *testing.T) {
@@ -131,6 +143,98 @@ func TestConfigFile(t *testing.T) {
 			t.Errorf("exit %d, stderr %q", got.code, got.stderr)
 		}
 	})
+}
+
+func TestFlagsWithoutEffectAreReported(t *testing.T) {
+	text, _ := fixture(t, 5)
+	path := filepath.Join(t.TempDir(), "metrics.prom")
+	writeFile(t, path, text)
+	backend := newFakeBackend(t, parseExposition(t, text))
+	vm := backend.victoriaMetrics()
+
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"API flags on a scrape", []string{"analyze", "--source", "scrape", "--target", path, "--concurrency", "2", "--lookback", "1h"},
+			[]string{"--concurrency has no effect with --source scrape", "--lookback has no effect with --source scrape"}},
+		{"HTTP flags on a file", []string{"analyze", "--source", "scrape", "--target", path, "--header", "X-A: b", "--timeout", "5s"},
+			[]string{"--header has no effect on a file or stdin target", "--timeout has no effect on a file or stdin target"}},
+		{"series flags on VictoriaMetrics", []string{"analyze", "--source", "prom-api", "--target", vm.URL, "--lookback", "1h", "--max-series-per-metric", "5"},
+			[]string{"--lookback has no effect on VictoriaMetrics", "--max-series-per-metric has no effect on VictoriaMetrics"}},
+		{"limit next to metric", []string{"analyze", "--source", "scrape", "--target", path, "--metric", "fixture_queue_depth", "--limit", "3"},
+			[]string{"--limit has no effect together with --metric"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := runOK(t, "", append(tt.args, "--format", "json")...)
+			r := decode(t, got.stdout)
+
+			if len(r.Warnings) != len(tt.want) {
+				t.Errorf("warnings = %q, want %d", r.Warnings, len(tt.want))
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(strings.Join(r.Warnings, "\n"), want) {
+					t.Errorf("warnings %q lack %q", r.Warnings, want)
+				}
+			}
+		})
+	}
+}
+
+func TestMistypedTargetsNeverPrintCredentials(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		target string
+	}{
+		{"unescaped percent in the password", "scrape", "http://user:SECRET%ss@host/metrics"},
+		{"bad port", "scrape", "http://user:SECRET@host:badport/metrics"},
+		{"unclosed IPv6 bracket", "prom-api", "http://user:SECRET@[::1/m"},
+		{"token as user name", "prom-api", "https://SECRET%zz@host"},
+		{"no scheme, API", "prom-api", "user:SECRET@host:9090"},
+		{"no scheme, scrape", "scrape", "user:SECRET@host:9090/metrics"},
+		{"unsupported scheme", "scrape", "ftp://user:SECRET@host/metrics"},
+		{"unreachable host", "prom-api", "http://user:SECRET@127.0.0.1:1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, "", nil, "analyze", "--source", tt.source, "--target", tt.target, "--metric", "m")
+
+			if got.code == ExitOK {
+				t.Fatalf("exit 0 for %q", tt.target)
+			}
+			if strings.Contains(got.stderr, "SECRET") || strings.Contains(got.stdout, "SECRET") {
+				t.Errorf("the credential is printed: %q", got.stderr)
+			}
+			if !strings.Contains(got.stderr, "--target") && !strings.Contains(got.stderr, "127.0.0.1") {
+				t.Errorf("stderr %q does not say what was wrong with the target", got.stderr)
+			}
+		})
+	}
+}
+
+func TestRedact(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"http://user:pw@host/metrics", "http://REDACTED@host/metrics"},
+		{"http://user:p%ss@host:9090/a?b=c@d", "http://REDACTED@host:9090/a?b=c@d"},
+		{"https://token@host", "https://REDACTED@host"},
+		{"http://a@b@host/x", "http://REDACTED@host/x"},
+		{"http://host/path@with/at", "http://host/path@with/at"},
+		{"user:pw@host:9090", "REDACTED@host:9090"},
+		{"user:pw@host/metrics", "REDACTED@host/metrics"},
+		{"dump@2026.prom", "dump@2026.prom"},
+		{"/var/tmp/a:b@c.prom", "/var/tmp/a:b@c.prom"},
+		{"metrics.prom", "metrics.prom"},
+		{"-", "-"},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := redact(tt.in); got != tt.want {
+			t.Errorf("redact(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
 }
 
 func TestPricingProviders(t *testing.T) {
@@ -190,6 +294,8 @@ func TestDisplayTarget(t *testing.T) {
 		{"http://host/select/0/prometheus/", "http://host/select/0/prometheus/"},
 		{"ftp://user:pass@host/x", "ftp://host/x"},
 		{"C:\\metrics\\app.prom", "C:\\metrics\\app.prom"},
+		{"http://user:p%ss@host/metrics", "http://REDACTED@host/metrics"},
+		{"user:pass@host:9090", "REDACTED@host:9090"},
 	}
 	for _, tt := range tests {
 		if got := displayTarget(tt.in); got != tt.want {

@@ -21,14 +21,20 @@ const (
 	formatTable = "table"
 	formatJSON  = "json"
 
-	defaultLimit    = 20
-	defaultPricing  = "selfhosted"
-	defaultTimeout  = 2 * time.Minute
-	maxTopK         = 1000 // VictoriaMetrics refuses a larger topN by default
-	maxConcurrency  = 64
-	flagLimit       = "limit"
-	flagConfig      = "config"
-	userAgentPrefix = "cardinalityd/"
+	defaultLimit       = 20
+	defaultPricing     = "selfhosted"
+	defaultTimeout     = 2 * time.Minute
+	defaultMaxDuration = time.Hour
+	// defaultMemoryLimitMiB leaves room under a 1 GiB process for what the
+	// analyzer's own estimate does not see: a scraped body, the report, and
+	// garbage the collector has not reclaimed yet.
+	defaultMemoryLimitMiB = 512
+	maxTopK               = 1000  // VictoriaMetrics refuses a larger topN by default
+	maxAPILimit           = 10000 // Prometheus lists at most this many metrics
+	maxConcurrency        = 64
+	flagLimit             = "limit"
+	flagConfig            = "config"
+	userAgentPrefix       = "cardinalityd/"
 
 	// Credentials come from files or the environment, never from flags:
 	// command lines are visible to every process on the machine.
@@ -59,6 +65,8 @@ type options struct {
 	lookback           time.Duration
 
 	timeout           time.Duration
+	maxDuration       time.Duration
+	memoryLimitMiB    int
 	bearerTokenFile   string
 	basicUser         string
 	basicPasswordFile string
@@ -78,7 +86,8 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 	if selection {
 		f.StringVar(&o.format, "format", formatTable, "output format: table or json")
 		f.IntVar(&o.limit, flagLimit, defaultLimit,
-			"analyse the N metrics with the most series, 0 for all; scrape analyses all unless set")
+			"prom-api: analyse the N metrics with the most series, 0 for all the backend lists (at most 10000); "+
+				"scrape: everything is analysed, show the N largest")
 		f.StringArrayVar(&o.metrics, "metric", nil, "analyse only this metric (repeatable)")
 	}
 	f.IntVar(&o.topK, "top-k", analyze.DefaultTopK, "top values reported per label")
@@ -97,9 +106,13 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 	f.IntVar(&o.maxSeriesPerMetric, "max-series-per-metric", promapi.DefaultMaxSeriesPerMetric,
 		"prom-api: series fetched per metric; larger metrics are reported as incomplete")
 	f.DurationVar(&o.lookback, "lookback", promapi.DefaultLookback,
-		"prom-api: analyse series active within this window")
+		"prom-api on Prometheus: analyse series active within this window")
 
-	f.DurationVar(&o.timeout, "timeout", defaultTimeout, "timeout of one HTTP request")
+	f.DurationVar(&o.timeout, "timeout", defaultTimeout,
+		"longest wait for response headers, or for more of a response body; 0 for none")
+	f.DurationVar(&o.maxDuration, "max-duration", defaultMaxDuration, "stop the whole run after this long; 0 for no limit")
+	f.IntVar(&o.memoryLimitMiB, "memory-limit", defaultMemoryLimitMiB,
+		"stop when the analysis needs more than this many MiB; 0 for no limit")
 	f.StringVar(&o.bearerTokenFile, "bearer-token-file", "",
 		"file holding a bearer token (or set "+envBearerToken+")")
 	f.StringVar(&o.basicUser, "basic-auth-user", "", "user for HTTP basic authentication")
@@ -130,6 +143,9 @@ func (o *options) validate() error {
 	if o.limit < 0 {
 		return usagef("--limit must not be negative")
 	}
+	if o.source == sourcePromAPI && o.limit > maxAPILimit {
+		return usagef("--limit must be at most %d with --source %s: a backend lists no more metrics than that", maxAPILimit, sourcePromAPI)
+	}
 	for _, m := range o.metrics {
 		if m == "" {
 			return usagef("--metric must not be empty")
@@ -141,7 +157,8 @@ func (o *options) validate() error {
 	if o.exactLimit < 1 {
 		return usagef("--exact-limit must be at least 1")
 	}
-	if o.minConfidence <= 0 || o.minConfidence > 1 {
+	// Written so that NaN, which compares false to everything, is refused.
+	if !(o.minConfidence > 0 && o.minConfidence <= 1) {
 		return usagef("--min-confidence must be above 0 and at most 1")
 	}
 	if o.concurrency < 1 || o.concurrency > maxConcurrency {
@@ -156,19 +173,22 @@ func (o *options) validate() error {
 	if o.timeout < 0 {
 		return usagef("--timeout must not be negative")
 	}
+	if o.maxDuration < 0 {
+		return usagef("--max-duration must not be negative")
+	}
+	if o.memoryLimitMiB < 0 {
+		return usagef("--memory-limit must not be negative")
+	}
 	if o.basicPasswordFile != "" && o.basicUser == "" {
 		return usagef("--basic-auth-password-file needs --basic-auth-user")
 	}
 	return nil
 }
 
-// reportLimit is the number of metrics the report keeps; zero keeps all.
-// Reading an exposition costs the same whatever the limit, so a scrape is
-// analysed in full unless the user asked for less.
-func (o *options) reportLimit() int {
-	if len(o.metrics) > 0 {
-		return 0
-	}
+// analyzeRows is how many metrics the detailed view shows; zero shows all.
+// A scrape is analysed in full whatever the limit, and shown in full unless
+// the user asked for less.
+func (o *options) analyzeRows() int {
 	if o.source == sourceScrape && !o.limitSet {
 		return 0
 	}
@@ -177,23 +197,15 @@ func (o *options) reportLimit() int {
 
 // httpSettings resolves credentials and returns the target without them.
 func (o *options) httpSettings(getenv func(string) string) (string, config.HTTP, error) {
-	target := o.target
 	h := config.HTTP{
 		Timeout:            o.timeout,
 		BasicUser:          o.basicUser,
 		CAFile:             o.caFile,
 		InsecureSkipVerify: o.insecure,
 	}
-	// Credentials embedded in the URL are moved into the client so the URL
-	// that reaches errors, warnings and the report never carries them.
-	if u, err := url.Parse(target); err == nil && u.User != nil && (u.Scheme == "http" || u.Scheme == "https") {
-		if h.BasicUser != "" {
-			return "", config.HTTP{}, usagef("credentials are given both in --target and with --basic-auth-user")
-		}
-		h.BasicUser = u.User.Username()
-		h.BasicPassword, _ = u.User.Password()
-		u.User = nil
-		target = u.String()
+	target, err := o.resolveTarget(&h)
+	if err != nil {
+		return "", config.HTTP{}, err
 	}
 	token, err := config.Secret(o.bearerTokenFile, envBearerToken, getenv)
 	if err != nil {
@@ -236,20 +248,4 @@ func plaintextCredentialWarning(target string, h config.HTTP) string {
 		return ""
 	}
 	return fmt.Sprintf("credentials are sent unencrypted to %s: the target uses http, not https", u.Host)
-}
-
-// displayTarget is the target as it may appear in output: without
-// credentials and without a query string, which can carry tokens.
-func displayTarget(target string) string {
-	if target == "-" {
-		return "stdin"
-	}
-	u, err := url.Parse(target)
-	if err != nil || u.Host == "" {
-		return target
-	}
-	u.User = nil
-	u.RawQuery = ""
-	u.Fragment = ""
-	return u.String()
 }

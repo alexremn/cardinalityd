@@ -1235,6 +1235,7 @@
       "confidence": 0.91,
       "match_ratio": 1,
       "distinct_values": 30,
+      "distinct_values_exact": true,
       "examples": [
         "01737567-9d6b-49ea-9bd3-24dc0cc2cafe",
         "081d4f9a-327f-4cf1-a05d-4a3b9927404c",
@@ -1284,6 +1285,7 @@
       "confidence": 0.86,
       "match_ratio": 1,
       "distinct_values": 30,
+      "distinct_values_exact": true,
       "examples": [
         "checkout-26c87zpgk-zr9ff",
         "checkout-6gjqj8m2g-m4l7k",
@@ -1333,6 +1335,7 @@
       "confidence": 0.86,
       "match_ratio": 1,
       "distinct_values": 30,
+      "distinct_values_exact": true,
       "examples": [
         "2020-01-30T20:43:07Z",
         "2021-01-18T16:33:22Z",
@@ -1382,6 +1385,7 @@
       "confidence": 0.81,
       "match_ratio": 1,
       "distinct_values": 30,
+      "distinct_values_exact": true,
       "examples": [
         "0304f5a4822fcb6946e4fd7bb3a6e97a",
         "0f14e13e03ae3c1156d5875f226f9c6c",
@@ -1431,6 +1435,7 @@
       "confidence": 0.81,
       "match_ratio": 1,
       "distinct_values": 30,
+      "distinct_values_exact": true,
       "examples": [
         "10.126.127.105",
         "102.167.53.70",
@@ -1480,6 +1485,7 @@
       "confidence": 0.81,
       "match_ratio": 1,
       "distinct_values": 30,
+      "distinct_values_exact": true,
       "examples": [
         "/api/users/11542076/orders",
         "/api/users/15473427/orders",
@@ -1530,6 +1536,7 @@
       "confidence": 0.72,
       "match_ratio": 1,
       "distinct_values": 30,
+      "distinct_values_exact": true,
       "examples": [
         "13186",
         "1516516",

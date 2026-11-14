@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAnalyze_PromAPIAgreesWithScrape(t *testing.T) {
@@ -160,13 +164,105 @@ func TestTop_OwnersUnavailableOnServerSideAggregates(t *testing.T) {
 	teams := filepath.Join(t.TempDir(), "teams.yaml")
 	writeFile(t, teams, "version: 1\nrules:\n  - owner: a\n    match:\n      env: [prod]\n")
 
-	r := decode(t, mustRun(t, "", "top", "--source", "prom-api", "--target", server.URL, "--teams", teams, "--format", "json"))
+	got := runOK(t, "", "top", "--source", "prom-api", "--target", server.URL, "--teams", teams, "--format", "json")
+	r := decode(t, got.stdout)
 
 	if len(r.Owners) != 0 {
 		t.Errorf("owners = %+v, want none", r.Owners)
 	}
 	if len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "ownership rules were not applied") {
 		t.Errorf("warnings = %q, want the reason attribution is missing", r.Warnings)
+	}
+	if !strings.Contains(got.stderr, "warning: ownership rules were not applied") {
+		t.Errorf("stderr = %q, want the warning repeated there", got.stderr)
+	}
+}
+
+func TestOwnershipWarnings(t *testing.T) {
+	text, _ := fixture(t, 30)
+	backend := newFakeBackend(t, parseExposition(t, text))
+	server := backend.prometheus()
+	teams := filepath.Join(t.TempDir(), "teams.yaml")
+	writeFile(t, teams, "version: 1\nrules:\n  - owner: a\n    match:\n      env: [prod]\n  - owner: b\n    match:\n      namespase: [payments]\n")
+
+	got := runOK(t, "", "top", "--source", "prom-api", "--target", server.URL, "--teams", teams, "--format", "json",
+		"--metric", "fixture_uuid_requests_total", "--max-series-per-metric", "10")
+	r := decode(t, got.stdout)
+
+	joined := strings.Join(r.Warnings, "\n")
+	for _, want := range []string{
+		`ownership rules refer to label "namespase", which none of the analysed metrics has`,
+		"ownership covers only the series that were fetched for 1 incomplete metrics",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("warnings %q lack %q", r.Warnings, want)
+		}
+	}
+}
+
+func TestAnalyze_PromAPIFailedMetricStaysInTheRanking(t *testing.T) {
+	text, _ := fixture(t, 30)
+	backend := newFakeBackend(t, parseExposition(t, text))
+	backend.failSeriesFor = "fixture_http_requests_total"
+	server := backend.prometheus()
+
+	got := runOK(t, "", "top", "--source", "prom-api", "--target", server.URL, "--limit", "3")
+
+	if !strings.Contains(got.stdout, "fixture_http_requests_total") || !strings.Contains(got.stdout, "120*") {
+		t.Errorf("the failed metric, the largest one, must stay in the ranking with its series count marked incomplete:\n%s", got.stdout)
+	}
+	if !strings.Contains(got.stdout, "WARNINGS") || !strings.Contains(got.stdout, `metric "fixture_http_requests_total"`) {
+		t.Errorf("the failure must be reported:\n%s", got.stdout)
+	}
+}
+
+func TestAnalyze_PromAPIListedButInactiveMetricIsExplained(t *testing.T) {
+	text, _ := fixture(t, 30)
+	backend := newFakeBackend(t, parseExposition(t, text))
+	backend.emptySeriesFor = "fixture_cpu_seconds_total"
+	server := backend.prometheus()
+
+	got := runOK(t, "", "analyze", "--source", "prom-api", "--target", server.URL, "--limit", "0", "--format", "json")
+	r := decode(t, got.stdout)
+
+	if _, ok := metricByName(r, "fixture_cpu_seconds_total"); ok {
+		t.Error("a metric without active series must not be analysed")
+	}
+	want := `metric "fixture_cpu_seconds_total": the backend lists 64 series, but none were active in the last 5m`
+	if !slices.Contains(r.Warnings, want) {
+		t.Errorf("warnings = %q, want %q", r.Warnings, want)
+	}
+}
+
+func TestFix_WarnsWhenTheMetricIsIncomplete(t *testing.T) {
+	text, _ := fixture(t, 30)
+	backend := newFakeBackend(t, parseExposition(t, text))
+	server := backend.prometheus()
+
+	got := runOK(t, "", "fix", "fixture_uuid_requests_total", "--source", "prom-api", "--target", server.URL, "--max-series-per-metric", "10")
+
+	if !strings.Contains(got.stderr, `warning: metric "fixture_uuid_requests_total" is incomplete`) {
+		t.Errorf("stderr = %q, want the incompleteness stated", got.stderr)
+	}
+	if !strings.Contains(got.stdout, "metric_relabel_configs:") {
+		t.Errorf("the advice must still be printed:\n%s", got.stdout)
+	}
+}
+
+func TestMaxDurationStopsTheRun(t *testing.T) {
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer hang.Close()
+
+	start := time.Now()
+	got := run(t, "", nil, "analyze", "--source", "prom-api", "--target", hang.URL, "--metric", "m", "--max-duration", "200ms")
+
+	if got.code != ExitError || !strings.Contains(got.stderr, "stopped after --max-duration 200ms") {
+		t.Errorf("exit %d, stderr %q", got.code, got.stderr)
+	}
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Errorf("took %s, want about the limit", elapsed)
 	}
 }
 

@@ -94,6 +94,14 @@ labels whose values look unbounded.`,
 	return root
 }
 
+// printWarnings puts warnings where they are seen when stdout carries data
+// for a program rather than a table for a person.
+func printWarnings(w io.Writer, warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintf(w, "warning: %s\n", output.Sanitize(warning))
+	}
+}
+
 // usageArgs makes argument-count mistakes exit with the usage code.
 func usageArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
@@ -124,9 +132,10 @@ func newAnalyze(streams IO) *cobra.Command {
 				return err
 			}
 			if o.format == formatJSON {
+				printWarnings(streams.Stderr, r.Warnings)
 				return output.WriteJSON(streams.Stdout, r)
 			}
-			return report.WriteAnalyze(streams.Stdout, r)
+			return report.WriteAnalyze(streams.Stdout, r, o.analyzeRows())
 		},
 	}
 	o.register(cmd.Flags(), true)
@@ -146,6 +155,7 @@ func newTop(streams IO) *cobra.Command {
 				return err
 			}
 			if o.format == formatJSON {
+				printWarnings(streams.Stderr, r.Warnings)
 				return output.WriteJSON(streams.Stdout, r)
 			}
 			return report.WriteTop(streams.Stdout, r, o.limit)
@@ -178,12 +188,12 @@ are also part of 'analyze --format json'.`,
 			if err != nil {
 				return err
 			}
-			if !report.HasMetric(r, metric) {
-				return fmt.Errorf("metric %q was not found at the source", metric)
+			warnings := r.Warnings
+			if len(r.Metrics) == 1 && !r.Metrics[0].Complete {
+				warnings = append(warnings, fmt.Sprintf(
+					"metric %q is incomplete: only part of its series was analysed, so findings may be missing", metric))
 			}
-			for _, warning := range r.Warnings {
-				fmt.Fprintf(streams.Stderr, "warning: %s\n", output.Sanitize(warning))
-			}
+			printWarnings(streams.Stderr, warnings)
 			return fix.WriteYAML(streams.Stdout, metric, report.Suggestions(r, metric))
 		},
 	}

@@ -59,6 +59,17 @@ func mustRun(t *testing.T, stdin string, args ...string) string {
 	return got.stdout
 }
 
+// runOK fails the test unless the command succeeds. Unlike mustRun it
+// allows output on stderr, for runs that are expected to warn.
+func runOK(t *testing.T, stdin string, args ...string) result {
+	t.Helper()
+	got := run(t, stdin, nil, args...)
+	if got.code != ExitOK {
+		t.Fatalf("%v: exit %d\nstderr: %s", args, got.code, got.stderr)
+	}
+	return got
+}
+
 func fixture(t *testing.T, scale int) (string, fixtures.Truth) {
 	t.Helper()
 	var buf bytes.Buffer
@@ -325,27 +336,33 @@ func TestAnalyze_FileAndURLTargets(t *testing.T) {
 
 func TestAnalyze_ScrapeSelection(t *testing.T) {
 	text, truth := fixture(t, 30)
-	base := []string{"analyze", "--source", "scrape", "--target", "-", "--format", "json"}
+	base := []string{"analyze", "--source", "scrape", "--target", "-"}
+	jsonArgs := []string{"analyze", "--source", "scrape", "--target", "-", "--format", "json"}
 
-	t.Run("limit keeps the largest metrics", func(t *testing.T) {
-		r := decode(t, mustRun(t, text, append(base, "--limit", "3")...))
+	t.Run("limit shortens the view, not the analysis", func(t *testing.T) {
+		r := decode(t, mustRun(t, text, append(jsonArgs[:len(jsonArgs):len(jsonArgs)], "--limit", "3")...))
+		table := mustRun(t, text, append(base[:len(base):len(base)], "--limit", "3")...)
 
-		if len(r.Metrics) != 3 || r.Metrics[0].Name != "fixture_http_requests_total" {
-			t.Fatalf("metrics = %+v", r.Metrics)
+		if len(r.Metrics) != len(truth.Metrics) || len(r.Findings) != 7 {
+			t.Errorf("JSON has %d metrics and %d findings, want all %d and 7: a scrape costs the same whatever the limit",
+				len(r.Metrics), len(r.Findings), len(truth.Metrics))
 		}
-		if r.Summary.TotalSeries != uint64(truth.Series) || r.Summary.AnalyzedSeries >= r.Summary.TotalSeries {
-			t.Errorf("summary = %+v: total must still cover the whole scrape", r.Summary)
+		if !strings.Contains(table, "\n#3 ") || strings.Contains(table, "\n#4 ") {
+			t.Errorf("the table must detail exactly three metrics:\n%s", table)
+		}
+		if !strings.Contains(table, "… 11 more metrics not shown") || !strings.Contains(table, "Findings: 7") {
+			t.Errorf("the table must say what it left out and still list every finding:\n%s", table)
 		}
 	})
-	t.Run("limit zero keeps everything", func(t *testing.T) {
-		r := decode(t, mustRun(t, text, append(base, "--limit", "0")...))
+	t.Run("limit zero shows everything", func(t *testing.T) {
+		table := mustRun(t, text, append(base[:len(base):len(base)], "--limit", "0")...)
 
-		if len(r.Metrics) != len(truth.Metrics) {
-			t.Errorf("metrics = %d, want %d", len(r.Metrics), len(truth.Metrics))
+		if !strings.Contains(table, "\n#14 ") || strings.Contains(table, "more metrics not shown") {
+			t.Errorf("want all 14 metrics detailed:\n%s", table)
 		}
 	})
 	t.Run("metric selects by name", func(t *testing.T) {
-		r := decode(t, mustRun(t, text, append(base, "--metric", "fixture_queue_depth", "--metric", "fixture_uuid_requests_total")...))
+		r := decode(t, mustRun(t, text, append(jsonArgs[:len(jsonArgs):len(jsonArgs)], "--metric", "fixture_queue_depth", "--metric", "fixture_uuid_requests_total")...))
 
 		if len(r.Metrics) != 2 || r.Summary.AnalyzedSeries != 38 {
 			t.Fatalf("metrics = %d, analyzed = %d, want 2 metrics with 38 series", len(r.Metrics), r.Summary.AnalyzedSeries)
@@ -357,6 +374,56 @@ func TestAnalyze_ScrapeSelection(t *testing.T) {
 			t.Errorf("findings = %+v", r.Findings)
 		}
 	})
+	t.Run("a requested metric that does not exist is reported", func(t *testing.T) {
+		got := runOK(t, text, append(jsonArgs[:len(jsonArgs):len(jsonArgs)], "--metric", "fixture_queue_depth", "--metric", "no_such_metric")...)
+		r := decode(t, got.stdout)
+
+		want := `metric "no_such_metric" was not found at the source`
+		if len(r.Metrics) != 1 || len(r.Warnings) != 1 || r.Warnings[0] != want {
+			t.Errorf("metrics = %d, warnings = %q", len(r.Metrics), r.Warnings)
+		}
+		if !strings.Contains(got.stderr, "warning: "+want) {
+			t.Errorf("stderr %q: with JSON on stdout the warning must also be printed", got.stderr)
+		}
+	})
+	t.Run("nothing that was requested exists", func(t *testing.T) {
+		// A histogram is exposed as _bucket, _sum and _count series.
+		got := run(t, text, nil, append(jsonArgs[:len(jsonArgs):len(jsonArgs)], "--metric", "fixture_request_duration_seconds", "--metric", "nope")...)
+
+		if got.code != ExitError || !strings.Contains(got.stderr, "none of the requested metrics were found") {
+			t.Errorf("exit %d, stderr %q: an empty report must not pass for a clean one", got.code, got.stderr)
+		}
+		if got.stdout != "" {
+			t.Errorf("stdout = %q, want nothing", got.stdout)
+		}
+	})
+}
+
+func TestAnalyze_EmptyExpositionWarns(t *testing.T) {
+	got := runOK(t, "", "analyze", "--source", "scrape", "--target", "-", "--format", "json")
+	r := decode(t, got.stdout)
+
+	if len(r.Metrics) != 0 || len(r.Warnings) != 1 || !strings.Contains(r.Warnings[0], "no series") {
+		t.Errorf("metrics = %d, warnings = %q", len(r.Metrics), r.Warnings)
+	}
+}
+
+func TestAnalyze_MemoryLimitStopsTheRun(t *testing.T) {
+	text, _ := fixture(t, 20000)
+
+	got := run(t, text, nil, "analyze", "--source", "scrape", "--target", "-", "--memory-limit", "1")
+
+	if got.code != ExitError {
+		t.Fatalf("exit %d, want %d: 140,000 distinct values do not fit in 1 MiB", got.code, ExitError)
+	}
+	for _, want := range []string{"memory limit", "--memory-limit", "--metric"} {
+		if !strings.Contains(got.stderr, want) {
+			t.Errorf("stderr %q lacks %q", got.stderr, want)
+		}
+	}
+	if got.stdout != "" {
+		t.Errorf("stdout = %q, want nothing: a partial analysis is not a report", got.stdout)
+	}
 }
 
 func writeFile(t *testing.T, path, content string) {

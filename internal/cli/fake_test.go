@@ -59,6 +59,10 @@ type fakeBackend struct {
 	// ignoreSeriesLimit makes /api/v1/series return everything, like a
 	// server that does not implement limit.
 	ignoreSeriesLimit bool
+	// failSeriesFor names a metric whose series query fails; emptySeriesFor
+	// one that is listed but has no series in the queried window.
+	failSeriesFor  string
+	emptySeriesFor string
 }
 
 func newFakeBackend(t *testing.T, series []source.Series) *fakeBackend {
@@ -178,7 +182,16 @@ func (f *fakeBackend) prometheus() *httptest.Server {
 				f.t.Errorf("series query for %q lacks %s: every query must be bounded", metric, param)
 			}
 		}
+		if metric == f.failSeriesFor {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"status": "error", "errorType": "timeout", "error": "query timed out in expression evaluation",
+			})
+			return
+		}
 		series := f.byMetric[metric]
+		if metric == f.emptySeriesFor {
+			series = nil
+		}
 		response := map[string]any{"status": "success"}
 		if limit, _ := strconv.Atoi(r.Form.Get("limit")); !f.ignoreSeriesLimit && limit > 0 && len(series) > limit {
 			series = series[:limit]

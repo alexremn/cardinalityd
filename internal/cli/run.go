@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
+	"runtime/debug"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/alexremn/cardinalityd/internal/analyze"
 	"github.com/alexremn/cardinalityd/internal/attribution"
@@ -25,10 +30,13 @@ const metricNameLabel = "__name__"
 
 // run executes the whole pipeline: source, analysis, report.
 func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
-	if err := config.ApplyFile(o.configFile, cmd.Flags()); err != nil {
+	flags := cmd.Flags()
+	explicit := map[string]bool{}
+	flags.Visit(func(f *pflag.Flag) { explicit[f.Name] = true })
+	if err := config.ApplyFile(o.configFile, flags); err != nil {
 		return report.Report{}, usageError{err: err}
 	}
-	o.limitSet = cmd.Flags().Changed(flagLimit)
+	o.limitSet = flags.Changed(flagLimit)
 	if err := o.validate(); err != nil {
 		return report.Report{}, err
 	}
@@ -58,23 +66,15 @@ func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 		return report.Report{}, usagef("--target %q: %w", displayTarget(target), err)
 	}
 
-	analyzer := analyze.New(analyze.Options{
-		ExactLimit: o.exactLimit,
-		TopK:       o.topK,
-		Owner:      ownerFunc(rules),
-	})
-	var sink source.Sink = analyzer
-	if o.source == sourceScrape && len(o.metrics) > 0 {
-		sink = newMetricFilter(analyzer, o.metrics)
-	}
-	stats, err := src.Stream(cmd.Context(), sink)
+	stats, snapshot, err := o.analyze(cmd.Context(), src, rules)
 	if err != nil {
 		return report.Report{}, fmt.Errorf("%s %s: %w", o.source, displayTarget(target), err)
 	}
-	snapshot := analyzer.Snapshot()
-	warnings := ownershipWarnings(rules, snapshot)
-	if warning := plaintextCredentialWarning(target, settings); warning != "" {
-		warnings = append(warnings, warning)
+	// Nothing that was asked for exists: an empty report would pass for a
+	// clean one.
+	missing := missingMetrics(o.metrics, snapshot)
+	if len(missing) > 0 && len(missing) == len(o.metrics) {
+		return report.Report{}, notFoundError(missing)
 	}
 
 	return report.Build(report.Input{
@@ -84,7 +84,6 @@ func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 		Target:         displayTarget(target),
 		Stats:          stats,
 		Snapshot:       snapshot,
-		Limit:          o.reportLimit(),
 		Estimator:      provider,
 		Currency:       catalog.Currency(),
 		PricingVersion: catalog.Version(),
@@ -93,8 +92,49 @@ func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 			MinConfidence: o.minConfidence,
 			IgnoreLabels:  o.ignoreLabels,
 		},
-		Warnings: warnings,
+		Warnings: o.warnings(runFacts{
+			explicit: explicit,
+			target:   target,
+			settings: settings,
+			rules:    rules,
+			stats:    stats,
+			snapshot: snapshot,
+			missing:  missing,
+		}),
 	}), nil
+}
+
+// analyze streams the source into an analyzer within the run's time and
+// memory limits.
+func (o *options) analyze(ctx context.Context, src source.Source, rules *attribution.Rules) (source.Stats, analyze.Snapshot, error) {
+	if o.maxDuration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, o.maxDuration)
+		defer cancel()
+	}
+	limit := uint64(o.memoryLimitMiB) << 20 //nolint:gosec // G115: validated as non-negative
+	softenHeapGrowth(limit)
+	analyzer := analyze.New(analyze.Options{
+		ExactLimit:  o.exactLimit,
+		TopK:        o.topK,
+		Owner:       ownerFunc(rules),
+		MemoryLimit: limit,
+	})
+	var sink source.Sink = analyzer
+	if o.source == sourceScrape && len(o.metrics) > 0 {
+		sink = newMetricFilter(analyzer, o.metrics)
+	}
+	stats, err := src.Stream(ctx, sink)
+	switch {
+	case errors.Is(err, analyze.ErrMemoryLimit):
+		return stats, analyze.Snapshot{}, fmt.Errorf(
+			"%w; narrow the run with --metric or --limit, lower --exact-limit, or raise --memory-limit", err)
+	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return stats, analyze.Snapshot{}, fmt.Errorf("stopped after --max-duration %s: %w", o.maxDuration, err)
+	case err != nil:
+		return stats, analyze.Snapshot{}, err
+	}
+	return stats, analyzer.Snapshot(), nil
 }
 
 func (o *options) newSource(target string, client *http.Client, streams IO) (source.Source, error) {
@@ -157,6 +197,18 @@ func loadFile[T any](path string, load func(io.Reader) (T, error)) (T, error) {
 	return v, nil
 }
 
+// softenHeapGrowth tells the Go runtime where the process should stay. The
+// analyzer's limit bounds what it retains; without this the collector lets
+// the heap grow to about twice that before it reclaims anything. A limit the
+// user set through GOMEMLIMIT is left alone.
+func softenHeapGrowth(analyzerLimit uint64) {
+	const headroom = 192 << 20
+	if analyzerLimit == 0 || debug.SetMemoryLimit(-1) != math.MaxInt64 {
+		return
+	}
+	debug.SetMemoryLimit(int64(analyzerLimit + analyzerLimit/2 + headroom)) //nolint:gosec // G115: far below the int64 range
+}
+
 // ownerFunc adapts ownership rules to the analyzer's per-series hook. It
 // returns nil without rules, which turns attribution off.
 func ownerFunc(rules *attribution.Rules) func(source.Series) string {
@@ -181,26 +233,6 @@ func ownerFunc(rules *attribution.Rules) func(source.Series) string {
 		current = s
 		return rules.Owner(lookup)
 	}
-}
-
-// ownershipWarnings explains why rules could not be applied to metrics the
-// backend aggregated itself: their per-series labels were never seen.
-func ownershipWarnings(rules *attribution.Rules, snapshot analyze.Snapshot) []string {
-	if rules == nil {
-		return nil
-	}
-	summarized := 0
-	for i := range snapshot.Metrics {
-		if snapshot.Metrics[i].Summarized {
-			summarized++
-		}
-	}
-	if summarized == 0 {
-		return nil
-	}
-	return []string{fmt.Sprintf(
-		"ownership rules were not applied to %d metrics: this backend aggregates server-side and does not expose their series",
-		summarized)}
 }
 
 // metricFilter passes on only the series of the selected metrics.
