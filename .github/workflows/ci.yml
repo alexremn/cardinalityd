@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Same Docker-wrapped targets as local development.
       - run: make check
       - run: make cover
@@ -29,6 +31,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: make dist VERSION=v0.0.0-ci
       - run: cd dist && sha256sum -c checksums.txt
       - run: make image VERSION=v0.0.0-ci
@@ -40,6 +44,8 @@ jobs:
     needs: check
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: make e2e
       - if: always()
         run: make demo-down

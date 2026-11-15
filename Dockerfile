@@ -1,5 +1,8 @@
-# Single source of truth for the Go toolchain: the Makefile reads this line.
-ARG GO_IMAGE=golang:1.27.4-bookworm
+# Single source of truth for the Go toolchain: the Makefile and demo/lib.sh read
+# this line. Pinned by tag and digest (it compiles the released binary); the
+# digest is the multi-arch index digest from
+# `docker buildx imagetools inspect golang:1.27.4-bookworm` on 2026-11-15.
+ARG GO_IMAGE=golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
 
 # The build stage runs on the builder's own platform and cross-compiles, so a
 # multi-platform build needs no emulation.
@@ -29,11 +32,12 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 ARG VERSION=dev
 ARG COMMIT=none
 LABEL org.opencontainers.image.title="cardinalityd" \
-      org.opencontainers.image.description="Cardinality analysis for Prometheus and OpenMetrics metrics" \
+      org.opencontainers.image.description="Cardinality analysis for Prometheus, OpenMetrics and OpenTelemetry metrics" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/alexremn/cardinalityd" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}"
 COPY --from=build /out/cardinalityd /cardinalityd
-USER nonroot:nonroot
+# Numeric, so Kubernetes can verify runAsNonRoot (nonroot = 65532).
+USER 65532:65532
 ENTRYPOINT ["/cardinalityd"]

@@ -6,10 +6,16 @@ MODULE     := github.com/alexremn/cardinalityd
 GO_IMAGE   ?= $(shell sed -n 's/^ARG GO_IMAGE=//p' Dockerfile)
 # The demo and e2e scripts run the same toolchain.
 export GO_IMAGE
+# The lint image and the e2e service images (demo/docker-compose.yml) are pinned
+# by tag only: they never touch the released artifacts. The Go build image is
+# digest-pinned in the Dockerfile.
 LINT_IMAGE ?= golangci/golangci-lint:v2.15.0
 
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-COMMIT  := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+# Hashes are cut to a fixed 12 digits: git's default abbreviation grows with
+# the repository, which would change the stamped strings, and so the archives,
+# of one commit as history accumulates.
+VERSION ?= $(shell git describe --tags --always --dirty --abbrev=12 2>/dev/null || echo dev)
+COMMIT  := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo none)
 # Build time = commit time, so builds of one commit are reproducible. Without
 # git (e.g. an exported tree) both fall back to the Unix epoch.
 EPOCH   := $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
@@ -87,8 +93,9 @@ fuzz:
 scale:
 	$(GO_RUN) go test -count=1 -tags scale -run TestScale -timeout 15m -v ./internal/cli/
 
-# End-to-end against a real Prometheus and a real VictoriaMetrics (docker
-# compose). The stack is torn down afterwards, whatever the outcome.
+# End-to-end against real Prometheus, VictoriaMetrics, Thanos Query, Grafana
+# Mimir and Cortex servers and an OpenTelemetry Collector (docker compose).
+# The stack is torn down afterwards, whatever the outcome.
 e2e: build-linux
 	./demo/e2e.sh
 
@@ -106,6 +113,8 @@ build-linux:
 
 # Release archives + checksums.txt in dist/, byte-for-byte reproducible for a
 # given commit and VERSION (sorted entries, fixed mtime/owner/mode, gzip -n).
+# tar and gzip run as separate steps, not a pipe: sh has no pipefail, so a
+# failing tar on the left of a pipe would still leave a checksummed archive.
 # The container has no zip(1); python3 writes the Windows archive instead.
 DIST_VERSION = $(patsubst v%,%,$(VERSION))
 
@@ -138,7 +147,8 @@ dist:
 				python3 -I -c "$$ZIP_PY" dist/$$name.zip $$stage $$EPOCH; \
 			else \
 				tar -C $$stage --sort=name --mtime=@$$EPOCH --owner=0 --group=0 --numeric-owner --format=gnu \
-					-cf - $$bin LICENSE NOTICE README.md | gzip -9n > dist/$$name.tar.gz; \
+					-cf $$stage.tar $$bin LICENSE NOTICE README.md; \
+				gzip -9nc $$stage.tar > dist/$$name.tar.gz; \
 			fi; \
 		done; \
 		cd dist && sha256sum *.tar.gz *.zip > checksums.txt'
@@ -153,14 +163,21 @@ image:
 		--build-arg GO_IMAGE=$(GO_IMAGE) --build-arg VERSION=$(VERSION) \
 		--build-arg COMMIT=$(COMMIT) --build-arg DATE=$(DATE) .
 
-# Smoke test of the built image: stamped version, a real report from stdin,
-# and a non-root user (the image has no shell, so read it from the config).
+# Smoke test of the built image: the stamped version, a clean report from a
+# stdin scrape (--strict exits 3 on any warning), and a numeric non-root user
+# (the image has no shell, so read the user from the config).
 image-check:
-	docker run --rm cardinalityd:$(VERSION) --version
-	printf '# TYPE up gauge\nup{job="a"} 1\nup{job="b"} 1\n' | \
-		docker run --rm -i cardinalityd:$(VERSION) analyze --source scrape --target -
-	@u=$$(docker image inspect --format '{{.Config.User}}' cardinalityd:$(VERSION)); \
-		echo "image user: $$u"; case "$$u" in ""|0|root|0:*|root:*) echo "image runs as root"; exit 1;; esac
+	@set -eu; img=cardinalityd:$(VERSION); \
+	out=$$(docker run --rm $$img --version); echo "$$out"; \
+	case "$$out" in "cardinalityd $(VERSION) "*) ;; *) echo "image-check: --version does not print $(VERSION)"; exit 1;; esac; \
+	rep=$$(printf '# TYPE up gauge\nup{job="a"} 1\nup{job="b"} 1\n' | \
+		docker run --rm -i $$img analyze --source scrape --target - --format json --strict); \
+	echo "$$rep"; \
+	for want in '"name": "up"' '"warnings": []'; do \
+		printf '%s\n' "$$rep" | grep -qF "$$want" || { echo "image-check: report lacks $$want"; exit 1; }; \
+	done; \
+	u=$$(docker image inspect --format '{{.Config.User}}' $$img); echo "image user: $$u"; \
+	printf '%s\n' "$$u" | grep -Eq '^[1-9][0-9]*(:[1-9][0-9]*)?$$' || { echo "image-check: user must be numeric and not root"; exit 1; }
 
 clean:
 	rm -rf bin dist coverage.txt
