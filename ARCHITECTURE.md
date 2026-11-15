@@ -36,7 +36,7 @@ the table views and the `fix` output are renderings of that document.
 
 | Package | Role | Kind |
 |---|---|---|
-| `internal/source` | `Series`, `Sink`, `Source`, `Stats`: the contract between backends and consumers; `TypeOf` resolves a series name to its family's declared type | generic |
+| `internal/source` | `Series`, `Sink`, `Source`, `Stats`: the contract between backends and consumers; `TypeOf` resolves a series name to its family's declared type, `TypeFamilies` names the families it reads | generic |
 | `internal/source/scrape` | reads one exposition from a URL, file or stdin | generic |
 | `internal/source/promapi` | reads a Prometheus-compatible HTTP API within fixed bounds | generic |
 | `internal/source/otlp` | reads OpenTelemetry metrics in the OTLP JSON file format from a file or stdin | generic |
@@ -49,6 +49,7 @@ the table views and the `fix` output are renderings of that document.
 | `internal/output` | tables, JSON, terminal-safe text | generic |
 | `internal/report` | the JSON contract and its human views | specific |
 | `internal/cli` | cobra commands; wiring only | specific |
+| `internal/buildinfo` | the version, commit and date stamped in at build time | generic |
 | `internal/fixtures` | deterministic expositions with known cardinality | test support |
 | `tools/fixturegen` | command-line wrapper around `internal/fixtures` | dev tool |
 
@@ -95,10 +96,12 @@ stream is over, so the API source holds accumulators for at most
 `--concurrency` metrics at a time. It is bounded by an estimate the analyzer
 keeps of everything it retains: past `--memory-limit` the run stops with an
 error instead of being killed by the system. The estimate is calibrated
-against measured heap growth in tests (within 0.93–1.43× on the shapes
-tried). Label values longer than 256 bytes are counted under a 200-byte
-prefix plus a hash of the whole value, so one label of SQL texts cannot hold
-hundreds of megabytes.
+against measured heap growth in tests: seven shapes of retained state, each
+held to 0.7–2× of what it measures. On the last runs the six shapes of live
+accumulators came out at 0.92–1.12× and the one of many finished metrics at
+1.43×, an overestimate. Label values longer than 256 bytes are counted
+under a 200-byte prefix plus a hash of the whole value, so one label of SQL
+texts cannot hold hundreds of megabytes.
 
 ## Backends
 
@@ -109,7 +112,8 @@ Query, VictoriaMetrics, Grafana Mimir and Cortex.
 It probes the backend with the two calls it always sends — build info, then
 the global TSDB status — and with what their answers call for. Build info
 names Grafana Mimir (`application`) and, together with a TSDB status in
-Prometheus' shape, Thanos Query (a 0.x version); VictoriaMetrics, which
+Prometheus' shape, Thanos Query (a 0.x version; without a version the
+backend stays unnamed rather than guessed); VictoriaMetrics, which
 reports a made-up Prometheus version there, is known by the shape of its
 TSDB status. The TSDB status ranks metrics on Prometheus, Thanos Query and
 VictoriaMetrics; a response with `warnings` is a failure, since Thanos
@@ -119,7 +123,11 @@ at most 500 metrics. A backend that answers 404 to the TSDB status, and
 Mimir without the cardinality API, cannot rank: with named metrics they get
 the series strategy, with `Limit == 0` a names list followed by the series
 strategy for every name, and any other limit is an error, so a default run
-never turns into a scan of every metric unasked.
+never turns into a scan of every metric unasked. A request that gets no HTTP
+response stops discovery with "cannot reach the backend". Names from a
+ranking or list that the analysis would refuse (over 1,024 bytes) are
+skipped before any request, with one counted warning, and an empty
+selection is a warning, never a silent empty report.
 
 Three per-metric strategies run in the same bounded worker pool:
 
@@ -133,28 +141,36 @@ Three per-metric strategies run in the same bounded worker pool:
   per-metric aggregates (`/api/v1/status/tsdb` with `match[]` and
   `focusLabel`).
 - **Mimir summary**: `cardinality/label_names`, then
-  `cardinality/label_values` with at most 100 label names per request.
+  `cardinality/label_values` with at most 100 label names per request, and
+  fewer when the top list per label is longer, so that one request asks for
+  at most 10,000 values.
 
 Both summaries add a bounded label values sample and deliver a
 `source.MetricSummary`. Distinct counts and top values are exact; entropy
 is an estimate when a label has more values than were returned, and
-ownership rules cannot be applied because no series are seen. A failed
-metric that the ranking listed with a count ends as truncated with that
-count, so it keeps its place.
+ownership rules cannot be applied because no series are seen. A summary
+that leaves out some of the metric's labels is marked `Partial` and reported
+incomplete. A failed metric that the ranking listed with a count ends as
+truncated with that count, so it keeps its place.
 
-The metadata call (`/api/v1/metadata?limit=10000`) is decoded as a stream
-that keeps only the families a selected metric's type can come from, so
-its memory is bounded by the number of selected metrics; a response listing
-10,000 or more families may be an unstable subset, so it yields no types at
-all.
+The metadata call (`/api/v1/metadata?limit=10000&partial_response=false`)
+is decoded as a stream that keeps only the families a selected metric's type
+can come from, so its memory is bounded by the number of selected metrics; a
+response listing 10,000 or more families may be an unstable subset, so it
+yields no types at all.
 
 `otlp` reads what the Collector's file exporter writes: a stream of
-`ExportMetricsServiceRequest` documents, one per export. It decodes one
-document at a time and delivers a series per distinct combination of metric
-name, resource attributes, scope and data point attributes; every export of
-a cumulative stream repeats its series, and a hash set delivers each once.
-Labels merge the three levels (the data point wins a collision, then the
-resource, then the scope as `otel.scope.name`/`otel.scope.version`), and
+`ExportMetricsServiceRequest` documents, one per export. It reads them
+token by token with a scanner of its own and delivers a series per distinct
+label set of a metric (the merged labels below, empty values dropped) as
+soon as each data point is read; every export of a cumulative stream
+repeats its series, and a set of keys delivers each once. A key is the sum
+of seeded hashes of the metric name and of each label, so a data point's
+key is its scope's precomputed sum adjusted by its own attributes, and a
+repeated series costs only those. Labels merge the three levels (the data
+point wins a collision, then the resource, then the scope as
+`otel.scope.name`/`otel.scope.version`, and within one list the first of a
+repeated key), and
 typed attribute values are written as the OpenTelemetry specification
 prescribes for protocols without them. The labels that came from a resource
 or a scope go back in `Stats.ResourceLabels`; the CLI adds them to the
@@ -176,26 +192,48 @@ sum a gauge, both histogram kinds a histogram.
 
 Everything read from a network endpoint or a file is untrusted.
 
-- Response and file sizes are capped; exceeding a cap is an error, never a
-  silent truncation that would produce wrong counts. What the analysis
-  retains is capped too (`--memory-limit`), and the whole run by
+- Response and exposition file sizes are capped; exceeding a cap is an
+  error, never a silent truncation that would produce wrong counts (the
+  metadata call, which only supplies types, leaves them out instead). An API
+  response
+  decoded whole is read through a limit sized per call from the list
+  entries its request allows (1.5 KiB each plus 64 KiB), so a label value
+  sample is capped at 448 KiB and a Mimir label values call at about
+  15 MiB rather than all at 64 MiB: decoding takes several times what is
+  read, and the per-metric calls run `--concurrency` at a time. What the
+  analysis retains is capped too (`--memory-limit`), and the whole run by
   `--max-duration`.
 - A partial result is never presented as complete: a metric that was cut,
-  or that failed while the backend had listed its size, stays in the report
-  marked `complete: false`; a failure without a known size is a warning;
+  that failed while the backend had listed its size or after some of its
+  series arrived, or whose server-side summary left out some of its labels
+  (`source.MetricSummary.Partial`), stays in the report marked
+  `complete: false`; a failure without a known size is a warning;
   estimates carry their own flags; and everything else that makes a report
   less than it looks is listed under `warnings`.
-- An OTLP file is untrusted like a response. One document may be at most
-  64 MiB, a cap on how much is decoded at once rather than on the file,
-  which may be endless stdin. Decoding a document near the cap peaks at
-  about four times its size (237 MiB measured for 63 MiB); decoding token by
-  token is the way past that ceiling. What does grow with the input, the
-  set that delivers every series once, is capped at `--memory-limit`
-  divided by its measured cost per series (`otlp.BytesPerSeries`, 40 bytes;
-  38.2 measured with Go 1.27). Documents are decoded on a goroutine
-  of their own, so a stalled pipe cannot outlast `--max-duration`; the
-  context is also checked every 4,096 data points. Input that is not OTLP
-  JSON, such as binary protobuf or a compressed file, fails with an error
+- An OTLP file is untrusted like a response, and may be endless stdin, so
+  nothing is capped by the size of the file or of a document. The input is
+  read token by token: values, timestamps, exemplars and unknown fields
+  pass through a fixed 64 KiB buffer without being kept, and what is held
+  is bounded element by element (a name at 1,024 bytes, one attribute at
+  256 KiB, one attribute list at 1 MiB and 512 or 256 attributes, nesting
+  at 128 levels, a value held until the field it needs arrives at 1 MiB).
+  Reading a 63 MiB document, the source alone peaks at 52 MiB; documents
+  of empty elements built to amplify memory at 10 to 17 MiB. What grows with the input, the set that
+  delivers every series once, is capped at half of `--memory-limit` (the
+  analysis gets the other half) divided by its measured cost per series
+  (`otlp.BytesPerSeries`, 48 bytes; 38.3 measured). Its hashes are seeded
+  per run, so a file cannot be prepared to make two series collide and one
+  be dropped. The metric and label names the source keeps for the whole
+  run (types, which labels came from resources) are names of delivered
+  series, at most 1,024 bytes each, and the analysis keeps and counts each
+  of them too, so its half of the limit bounds them. A data point costs at
+  most its own 256 attributes (107 to 135 µs measured for the largest), and
+  the context is checked after a bounded amount of work (32,768 attributes
+  and labels), so cancellation and `--max-duration` take effect within
+  about a millisecond (at most 0.75 ms measured on the costliest inputs).
+  Reads happen on a goroutine of their own, so a stalled pipe cannot
+  outlast `--max-duration` either. Input that is not OTLP JSON, such as
+  binary protobuf or a compressed file, fails with an error
   that says what was expected and does not repeat the input; names quoted in
   errors are bounded and escaped.
 - Label values and server messages are sanitised before they reach a
@@ -207,9 +245,11 @@ Everything read from a network endpoint or a file is untrusted.
   relabel code.
 - The credential options read from files or the environment, not from flag
   values. (User information in `--target` and an `Authorization` given with
-  `--header` do work, and are then visible on the command line.) The HTTP
-  client refuses redirects to another host or scheme, so credentials cannot
-  be forwarded. Targets are stored and printed without user information or
+  `--header` do work, and are then visible on the command line.) A bearer
+  token, basic authentication, or a `--header` named `Authorization`,
+  `Proxy-Authorization` or `Cookie`, sent over plain `http://` to a host
+  other than loopback, is reported as a warning. The HTTP client refuses
+  redirects to another host or scheme, so credentials cannot be forwarded. Targets are stored and printed without user information or
   query string, including targets that fail to parse.
 
 ## Dependencies
@@ -218,26 +258,32 @@ No CGO, no database. Every direct dependency and why it is here:
 
 | Dependency | Used for | Why not something smaller |
 |---|---|---|
-| `github.com/prometheus/prometheus` (`model/textparse`, `model/labels`) | parsing exposition formats | It is the parser Prometheus scrapes with, so the tool counts what Prometheus would ingest: text format, OpenMetrics 1.0 with exemplars, `_created`, info and stateset types, UTF-8 names. `prometheus/common/expfmt` was tried first and rejects valid OpenMetrics (info/stateset types, exemplars). Two packages are imported; with what they pull in, eight packages of the module are linked and the binary grows by about 5 MB. Tests also use `model/relabel` to prove the generated rules. |
+| `github.com/prometheus/prometheus` (`model/textparse`, `model/labels`) | parsing exposition formats | It is the parser Prometheus scrapes with, so the tool counts what Prometheus would ingest: text format, OpenMetrics 1.0 with exemplars, `_created`, info and stateset types, UTF-8 names. `prometheus/common/expfmt` was tried first and rejects valid OpenMetrics (info/stateset types, exemplars). Two packages are imported; with what they pull in, nine packages of the module are linked, and the stripped binary is 1.9 MB larger than with the parser left out (13.1 MB against 11.2 MB, measured on linux/arm64). Tests also use `model/relabel` to prove the generated rules. |
 | `github.com/prometheus/common` (`model`) | the validation Prometheus applies to a scraped series (names, UTF-8), and validating generated relabel rules in tests | Already required by the parser; using the same rules is the point. |
 | `github.com/axiomhq/hyperloglog` | distinct-count sketch | Maintained, pure Go, sparse and dense representations, mergeable. It uses LogLog-Beta bias correction instead of the empirical tables of the HyperLogLog++ paper; the error class is the same. Writing a sketch by hand would mean owning its accuracy tests. |
-| `github.com/cespare/xxhash/v2` | hashing values for the sketch and the sample | Fast, allocation-free, stable across platforms and releases — required for reproducible samples. `hash/maphash` is seeded per process. Already in the graph through Prometheus. |
+| `github.com/cespare/xxhash/v2` | hashing values for the sketch and the sample (`internal/analyze`), and the fixture generator | Fast, allocation-free, stable across platforms and releases — required for reproducible samples. `hash/maphash` is seeded per process. Already in the graph through Prometheus. De-duplicating series in the scrape and OTLP sources uses `hash/maphash` for exactly that reason: its per-run seed makes collisions impossible to prepare. |
 | `github.com/spf13/cobra` (+ `pflag`) | commands, flags, help | Three subcommands with ~25 shared flags, usage errors and help text; the standard library's `flag` has no subcommands. |
 | `go.yaml.in/yaml/v3` | price data, ownership rules, flag-default files, relabel output | The maintained successor of `gopkg.in/yaml.v3`; strict decoding and a real encoder (relabel rules are never built by string concatenation). |
 | `github.com/santhosh-tekuri/jsonschema/v6` | **tests only**: validating output against the published schema | Keeps the schema file honest. Not linked into the binary. |
 
 Indirect dependencies come from the packages above; `go.mod` lists them.
 
-The OTLP source added none. Its decoder is the standard library's
-`encoding/json` on structs that hold only the fields that identify a series
-(resource and data point attributes, scope name and version, metric name,
-data kind, `isMonotonic`); everything else is skipped, as OTLP JSON requires
-of a receiver. The official types — `go.opentelemetry.io/proto/otlp` with
-`protojson`, or the Collector's `pdata` — would bring the protobuf runtime
-and decode every value, timestamp and exemplar only to discard them. The
-parts of the ProtoJSON mapping that matter here are small and tested: int64
-as a string or a number, NaN and the infinities as strings, bytes as
-base64.
+The OTLP source added none. It reads the input with a small JSON scanner
+of its own, which keeps only what identifies a series and skips a string,
+array or object of any size without holding it: the standard decoders,
+`encoding/json` and `encoding/json/jsontext`, hold every token whole,
+however large. Unknown fields are skipped, as OTLP JSON requires of a
+receiver. Keys match exactly and a repeated field is an error. Values
+follow the protobuf JSON mapping as Go's `protojson` implements it: int64
+as a JSON number or a string holding one, in exponent form too when the
+value is an integer; a double as a number, a string holding one, or "NaN",
+"Infinity", "-Infinity"; bytes as base64, URL-safe or unpadded. A fuzz
+target holds the scanner to `encoding/json`: it accepts what `json.Valid`
+accepts, reads strings as `encoding/json` does, and gives the same result
+however the input is split into reads. The official types —
+`go.opentelemetry.io/proto/otlp` with `protojson`, or the Collector's
+`pdata` — would bring the protobuf runtime and decode every value,
+timestamp and exemplar only to discard them.
 
 ## Testing
 
@@ -250,16 +296,22 @@ base64.
 - Golden files cover the table, JSON and YAML outputs. JSON goldens are
   validated against `schema/report.v1.schema.json`.
 - Fake backends replay responses captured from real Prometheus,
-  VictoriaMetrics, Thanos Query, Grafana Mimir and Cortex servers, including
-  their error shapes. The OTLP source is
+  VictoriaMetrics and Thanos Query servers, including their error shapes.
+  Grafana Mimir and Cortex are served by a behavioural model of their API
+  (prefix, tenant check, limits, the cardinality API) built from what the
+  real servers answered; of theirs, only Mimir's build info and the
+  plain-text error answers are replayed verbatim. The OTLP source is
   tested on two exports captured from a real Collector
   (`otel/opentelemetry-collector-contrib:0.165.0`, `demo/otelcol.yaml`)
   that scraped the fixture: its counters and gauges must match the
-  fixture's truth.
+  fixture's truth. Its series identity is checked against an independent
+  reference model on generated documents that reach every merging rule.
 - Fuzz targets cover the parsers and classifiers (`make fuzz`).
 - `make e2e` runs the tool against real Prometheus, VictoriaMetrics, Thanos
-  Query (over a sidecar), Grafana Mimir (one tenant with the cardinality API,
-  one without) and Cortex, fed with a generated fixture, and against the file
-  a real OpenTelemetry Collector wrote while scraping it.
+  Query (over a sidecar, and one without a reachable store, which lists no
+  metrics), Grafana Mimir (one tenant with the cardinality API, one without)
+  and Cortex, fed with a generated fixture, and against the file a real
+  OpenTelemetry Collector wrote while scraping it. The built binary is also
+  run against an unreachable host.
 - `make scale` streams five million series through the API source and
   records wall time and peak memory.

@@ -126,9 +126,13 @@ Run `cardinalityd fix <metric>` with the same source flags for relabel configura
 
 One line per metric, ranked by series, with the estimated monthly cost and
 the label with the most distinct values. `--teams` adds who owns the series.
-A metric the backend could not return in full is marked with `*` and stays
-in the ranking with the series count the backend lists for it: the metric too
-large to fetch is the one you most need to see.
+A metric that could not be analysed in full is marked with `*`. One whose
+series were cut, or whose fetch failed once the backend had listed it or
+some of its series had arrived, stays in the ranking with the larger of the
+series count the backend lists for it and the series received, so the
+metric too large to fetch, the one you most need to see, keeps its place;
+one whose server-side summary left out some labels keeps the backend's
+count. A failure with nothing known about the metric is a warning.
 
 ### `analyze` — the full picture per metric
 
@@ -204,9 +208,13 @@ cardinalityd analyze --source scrape --target http://app:8080/metrics --format j
   the `# TYPE` lines of a scrape, `/api/v1/metadata` on the API, the data
   kind in OTLP. A series such as `x_bucket` takes the type of its family `x`.
 - `complete`, `distinct_values_exact` and `distribution_exact` say which
-  numbers are partial or estimated. `warnings` lists everything that makes
-  the report less than it appears; with JSON on stdout they are also printed
-  to stderr.
+  numbers are partial or estimated. A metric is `complete: false` when only
+  part of its series was analysed (cut at `--max-series-per-metric` or by
+  the backend, or not all fetched), or when a backend summary left out some
+  of its labels (a label list cut at the top-N, a label in only one of
+  VictoriaMetrics' lists, a label Mimir left out of its answer). `warnings`
+  lists everything that makes the report less than it appears; with JSON on
+  stdout they are also printed to stderr.
 - Label values longer than 256 bytes are abbreviated to a prefix and a hash.
 
 ## What gets flagged
@@ -221,8 +229,11 @@ cardinalityd analyze --source scrape --target http://app:8080/metrics --format j
 | `pod-suffix` | Kubernetes generated pod names | `checkout-7d4b9c6f5-x2k8p` |
 | `path-with-id` | request paths with an ID segment | `/api/users/42/orders` |
 
-The heuristics judge the *shape* of the values, so an unbounded label is
-caught while it still has two values — the point when you run this in CI.
+The heuristics judge the *shape* of the values, so most unbounded labels
+are caught while they still have two values — the point when you run this in
+CI. Two kinds need more: a pod name whose suffix could also be an ordinary
+word needs five distinct values, and numbers need an ID-like label name and
+sparse values, or else 1,000 distinct values.
 Confidence grows with the number of values seen: two UUIDs are suspicious
 (68 %), fifty are conclusive (95 %). `--min-confidence` moves the bar
 (default 0.5).
@@ -295,8 +306,8 @@ about a backend it cannot identify. Tested with Prometheus 3.16.0, Thanos
 
 - **Base path.** Mimir and Cortex serve the Prometheus API under
   `/prometheus` (`-http.prometheus-http-prefix`; Cortex also under
-  `/api/prom`). Without it every call answers 404; on Mimir the error says
-  so.
+  `/api/prom`). Without it every query answers 404; Mimir still answers
+  build info, so there the error names the missing prefix.
 - **Tenant.** Mimir and Cortex refuse every query without a tenant
   (`401 no org id`); the tool then says to pass
   `--header "X-Scope-OrgID: <tenant>"`. Cortex answers the ranking call
@@ -306,8 +317,9 @@ about a backend it cannot identify. Tested with Prometheus 3.16.0, Thanos
   turn it on per tenant with `cardinality_analysis_enabled: true` in the
   runtime overrides, or for all tenants with
   `-querier.cardinality-analysis-enabled`. With it a default run is cheap:
-  one ranking call, then two calls per metric and one more per label with
-  more values than its top list holds; none of them streams series.
+  one ranking call, then at least two calls per metric and one more per
+  label with more values than its top list holds; none of them streams
+  series.
 
 ### Backends that cannot rank metrics
 
@@ -329,8 +341,9 @@ Mimir without its cardinality API says instead that the per-tenant limit
   request each;
 - `--limit 0` lists the metric names once, then fetches every metric's
   series, one request per name: its cost is the sum over all metrics. At
-  most 10,000 names are analysed, the first by name rather than the
-  largest, and a warning says so when the list was cut.
+  most 10,000 names are analysed. When the backend lists more, a warning
+  says that only part of them were analysed: a subset the backend chose
+  (Prometheus keeps the first by name), not the largest.
 
 ### What the numbers mean
 
@@ -342,33 +355,47 @@ Mimir without its cardinality API says instead that the per-tenant limit
 | Ownership (`--teams`) | yes | no: no series are seen | no: no series are seen |
 | Metric type | from `/api/v1/metadata`; none when the backend lists 10,000 or more families | the same | the same |
 | Large metrics | cut at `--max-series-per-metric` (1M) and marked incomplete | no cut | no cut |
+| Labels | every label of the fetched series | at most `max(top-k, 100)` per metric; a metric with more, or a label in only one of its lists, is marked incomplete | at most `min(max(top-k, 100), 500)` per metric; a metric with more, or a label Mimir leaves out, is marked incomplete |
 
 - **Prometheus:** `total_series` is the head block's count, which includes
   series that stopped receiving samples in the last hours. A metric's own
   count covers the lookback window, except for a metric marked incomplete,
-  whose count is the one the backend lists for it.
+  whose count is the larger of the one the backend lists for it and the
+  series received.
 - **Thanos Query** sums the TSDB statistics of its stores without
   deduplicating them: behind replicated Prometheus servers (an HA pair) the
   total and the ranking are upper bounds, each replica counted once. A
   metric's series are streamed through the querier, which deduplicates them,
   so a complete metric shows the deduplicated count and an incomplete one
-  the summed count. Series carry the stores' external labels, which appear
-  as labels with one value. Every series call carries
-  `partial_response=false`, so a timeout or a store that is down is a
-  failure, not a metric without series.
+  the larger of the summed count and the series received. Series carry the
+  stores' external labels, which appear as labels with one value. Every
+  series call carries `partial_response=false`, so a timeout or a store
+  that is down is a failure, not a metric without series.
 - **VictoriaMetrics** refuses to list the series of any metric larger than
   its `-search.maxSeries` (30,000 by default), so the tool uses the
-  statistics VictoriaMetrics computes itself, over the current day.
+  statistics VictoriaMetrics computes itself, over the current day;
+  `--lookback` only sets the window of the label value samples there.
 - **Grafana Mimir** with the cardinality API counts the series active in its
-  ingesters. It has no time window, so `--lookback` and
-  `--max-series-per-metric` do not apply (the tool warns when they are
-  given), and it does not read long-term storage. The total is the tenant's.
+  ingesters. It has no time window, so `--max-series-per-metric` does not
+  apply and `--lookback` only sets the window of the label value samples
+  (the tool says so when either is given), and it does not read long-term
+  storage. The total is the tenant's.
   Without the API, Mimir is analysed like Prometheus.
 - **Cortex** is analysed through its series over the lookback window. Its
   ingesters keep at most 50,000 series of any one metric by default
   (`-ingester.max-series-per-metric`) and reject the rest at write time, so
   a larger metric never exists whole in Cortex, and nothing on the read
   side shows that it was cut.
+- **When nothing can be analysed** the report says so instead of looking
+  clean: a backend that lists no metrics (Thanos Query does until it has
+  found its stores) gives a warning, with the series total it reports next
+  to the empty list. A backend that cannot be reached at all (connection
+  refused, a DNS or TLS failure, no response headers within `--timeout`)
+  stops the run with an error saying so, also with `--metric`. Without build
+  info, Thanos Query and Prometheus cannot be told apart, so the backend is
+  reported unnamed. A metric name longer than 1,024 bytes, which the
+  analysis would refuse, is skipped with one warning counting such names (a
+  `--metric` that long is a usage error).
 
 Not supported, or not tested:
 
@@ -404,12 +431,13 @@ service:
       exporters: [file]
 ```
 
-Both receivers were run with `otel/opentelemetry-collector-contrib:0.165.0`:
-`otlp` fed by `telemetrygen`, and `prometheus` scraping the demo's fixture
-([demo/otelcol.yaml](demo/otelcol.yaml)), whose counters and gauges came out
-with exactly the fixture's series counts. Stop the Collector, or read a
-rotated file, before the analysis: a file still being written can end in
-half an export, which is an error, not a silently shorter report.
+`make e2e` runs `otel/opentelemetry-collector-contrib:0.165.0` with its
+`prometheus` receiver scraping the demo's fixture
+([demo/otelcol.yaml](demo/otelcol.yaml)), and checks that its counters and
+gauges come out with exactly the fixture's series counts. Stop the
+Collector, or read a rotated file, before the analysis: a file still being
+written can end in half an export, which is an error, not a silently
+shorter report.
 
 This is the OTLP part of `make demo`, the same fixture as above, written by
 the Collector:
@@ -443,16 +471,18 @@ What to change for each finding is in --format json, under suggested_fix.recomme
 histogram is 6 series here, where Prometheus stores 84 (see Histograms
 below).
 
-- **A series** is one distinct combination of metric name, resource
-  attributes, scope and data point attributes. Every export of a cumulative
+- **A series** is one distinct label set of a metric: its labels after
+  the data point's attributes, the resource's and the scope's are merged
+  (see Labels) and empty values dropped. Every export of a cumulative
   stream repeats it; it counts once.
 - **Labels** are the data point's attributes, the resource's, and the scope
   as `otel.scope.name` and `otel.scope.version`. On a collision the data
-  point wins, then the resource, then the scope. Other values than strings
-  are written as the OpenTelemetry specification prescribes for protocols
-  without typed values: `true`, `42`, `0.5`, arrays and maps as compact JSON,
-  bytes as base64. Metric names stay as they are; nothing is translated to
-  Prometheus naming.
+  point wins, then the resource, then the scope, and within one list the
+  first of a repeated key; a winning empty value means the label is absent.
+  Other values than strings are written as the OpenTelemetry specification
+  prescribes for protocols without typed values: `true`, `42`, `0.5`,
+  arrays and maps as compact JSON, bytes as base64. Metric names stay as
+  they are; nothing is translated to Prometheus naming.
 - **Resource attributes** are counted like any label but are not flagged by
   default: the default ignore list becomes `le`, `quantile`, `instance`,
   `job` plus every label that came from a resource or a scope (and from no
@@ -469,15 +499,35 @@ below).
   configuration and would name the wrong things for OTLP data, so
   `fix --source otlp` is a usage error. Each finding keeps its `action` and
   `recommendation` in `analyze --format json`, with an empty `options` array.
-- **Limits.** One document, which is one export, may be at most 64 MiB;
-  decoding one near that size peaks at about 240 MiB. The distinct series
-  are capped by `--memory-limit` ([Limits](#limits-the-tool-keeps)). Binary
-  protobuf (`format: proto`) and compressed files (`compression: zstd`) are
-  refused with an error that says what is expected, and so are field names
-  in snake_case (`resource_metrics`), which OTLP JSON does not use.
+- **Limits.** A document, which is one export, may be of any size: it is
+  read token by token, and each data point's series is delivered as it is
+  read. What is held is bounded: one attribute at 256 KiB as written, one
+  attribute list at 1 MiB, a resource at 512 attributes and a data point at
+  256, a metric name or attribute key at 1,024 bytes (what the analysis
+  accepts; a longer one ends the run), nesting at 128 levels. Values,
+  timestamps and exemplars are skipped without being kept. Reading a
+  63 MiB document of 585,586 data points, the source alone peaks at 52 MiB,
+  most of it the series it remembers; documents of empty elements built to
+  amplify memory peak at 10 to 17 MiB or are refused at a limit. The
+  distinct series are capped by half of `--memory-limit`
+  ([Limits](#limits-the-tool-keeps)). Binary protobuf (`format: proto`) and
+  compressed files (`compression: zstd`) are refused with an error that
+  says what is expected, and so are field names in snake_case
+  (`resource_metrics`), which OTLP JSON does not use.
   Documents of traces, logs or profiles, which one file exporter can write
   next to metrics, are skipped with a warning. The flags of the API and of
-  HTTP have no effect and are reported when given.
+  HTTP have no effect and are reported when given on the command line.
+- **Field order.** A series needs the resource before the scope's metrics,
+  the scope before its metrics and a metric's name before its data points,
+  the order every producer checked writes. Another order is read correctly
+  while what comes first stays within 1 MiB; beyond that the run fails with
+  an error that names the field that must come first. A resource or scope
+  left out altogether counts as an empty one that comes last, so the same
+  1 MiB and the same error apply.
+- **Attributes that cannot be labels** (an empty key, `__name__`, a key
+  that is not valid UTF-8, a value of no known kind such as
+  `string_value`) are left out, and a warning says how many series that
+  touched.
 
 ## Limits the tool keeps
 
@@ -493,12 +543,17 @@ below).
   stall of a response body, not a body that keeps arriving; `--max-duration`
   (1h) bounds the whole run.
 - **Memory:** the analysis stops with an error once it would retain more
-  than `--memory-limit` (512 MiB) rather than being killed by the system.
-  Responses and files are size-capped; exceeding a cap is an error, never a
-  silent truncation. An OTLP input has no size cap, since it may be an
-  endless stdin, so the distinct series the source remembers to deliver each
-  once are capped instead: `--memory-limit` at 40 bytes per series, which by
-  default is 13,421,772 distinct series (`--memory-limit 0`: no cap). A
+  than `--memory-limit` (512 MiB; with `--source otlp` half of it) rather
+  than being killed by the system. Responses and exposition files are
+  size-capped, each API response at a limit sized from what its request
+  asked for ([read limits](docs/API_CALLS.md#read-limits)); exceeding a cap
+  is an error, never a silent truncation, except on the metadata call, whose
+  failure only leaves the metric types out. An OTLP input has no size cap,
+  since it may be an endless stdin, so the distinct series the source
+  remembers to deliver each once are capped instead: with `--source otlp`,
+  `--memory-limit` is split, half bounding the analysis and half the set of
+  distinct series at 48 bytes per series, which by default is 5,592,405
+  distinct series (`--memory-limit 0`: no cap on either). A
   scraped exposition's `# TYPE` declarations are kept for at most 100,000
   metric families; past that a warning says the rest have no type.
 - **Output:** label values come from whoever can expose a metric. Tables,
@@ -523,32 +578,38 @@ too, with that drawback.) Credentials are never printed — a target is shown
 without its user information even when it fails to parse — and never
 forwarded: redirects to another host or scheme are refused. Sending
 credentials over plain `http://` to a non-local host works and is reported
-as a warning. `HTTP_PROXY`/`HTTPS_PROXY` are honoured, so with a proxy and an
-`http://` target the proxy sees the credentials too.
+as a warning; credentials are the bearer token, basic authentication
+(including user information in `--target`), and any `--header` named
+`Authorization`, `Proxy-Authorization` or `Cookie`. `HTTP_PROXY` and
+`HTTPS_PROXY` are honoured, so with a proxy and an `http://` target the
+proxy sees the credentials too.
 
 ## Flags
 
 `analyze` and `top` take the same flags, and `fix` all of them except
-`--format`, `--limit` and `--metric`; `cardinalityd analyze --help` lists
-them. The ones you will reach for:
+`--format`, `--limit`, `--metric`, `--pricing`, `--prices` and `--teams`,
+which change nothing it prints, with `--source` `scrape` or `prom-api`
+only; `cardinalityd analyze --help` lists them. A `--config` file may carry
+keys for all three commands: `fix` skips the ones it does not take, and
+only a key no command takes is an error. The ones you will reach for:
 
 | Flag | Default | |
 |---|---|---|
 | `--source` | — | `scrape`, `prom-api` or `otlp` |
 | `--target`, `-t` | — | URL, file or `-` (scrape); API base URL (prom-api); file or `-` (otlp) |
 | `--format` | `table` | `table` or `json` |
-| `--limit` | `20` | prom-api: analyse the N largest metrics, `0` for all listed (at most 10,000; Mimir ranks at most 500). A backend that [cannot rank](#backends-that-cannot-rank-metrics) needs `0` or `--metric`. scrape and otlp: everything is analysed; `top` shows the N largest, `analyze` shows all unless set |
+| `--limit` | `20` | prom-api: analyse the N largest metrics, `0` for all listed (at most 10,000; Mimir ranks at most 500). A backend that [cannot rank](#backends-that-cannot-rank-metrics) needs `0` or `--metric`. scrape and otlp: everything is analysed; `top` shows the N largest, `analyze` shows all unless set. With `--metric`, every named metric is shown unless `--limit` is given |
 | `--metric` | | analyse only this metric (repeatable) |
 | `--top-k` | `10` | top values per label |
 | `--ignore-label` | see [above](#what-gets-flagged) | label never flagged (repeatable); replaces the whole default list, including the resource labels of otlp |
 | `--pricing` | `selfhosted` | `datadog`, `grafana-cloud`, `selfhosted` |
 | `--concurrency` | `4` | maximum concurrent API requests |
 | `--max-series-per-metric` | `1000000` | series API (Prometheus, Thanos, Cortex, Mimir without the cardinality API): series fetched per metric before it is marked incomplete |
-| `--lookback` | `5m` | series API: analyse series active within this window |
+| `--lookback` | `5m` | series API: analyse series active within this window; on VictoriaMetrics and Mimir's cardinality API it only sets the window of the label value samples |
 | `--header` | | extra request header (repeatable), such as `X-Scope-OrgID: <tenant>` for Mimir and Cortex |
 | `--timeout` | `2m` | wait for response headers, or for more of a body |
 | `--max-duration` | `1h` | stop the whole run after this long |
-| `--memory-limit` | `512` | MiB the analysis may retain; with otlp it also caps the distinct series, at 40 bytes each |
+| `--memory-limit` | `512` | MiB the analysis may retain; with otlp half of it, the other half bounding the distinct series at 48 bytes each |
 | `--strict` | off | after the output, exit `3` if the report has warnings or incomplete metrics |
 | `--config` | | YAML file of defaults, keyed by flag name; the command line wins |
 
@@ -567,7 +628,7 @@ sketching and reporting — and fails above 60 seconds or 1 GiB of peak memory.
 On an Apple M-series laptop, in Docker:
 
 ```
-5000000 series in 14 metrics: 2.24s wall, 88 MiB peak RSS (budget 1m0s, 1024 MiB)
+5000000 series in 14 metrics: 2.19s wall, 90 MiB peak RSS (budget 1m0s, 1024 MiB)
 ```
 
 The server is an in-process fake that answers instantly, so this measures

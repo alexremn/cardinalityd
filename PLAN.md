@@ -271,7 +271,8 @@ or a review finding:
   not cover.
 - **`--limit`.** It bounds the analysis for the API source only. A scrape is
   always analysed in full and `--limit` shortens the view, so findings are
-  never cut along with the table.
+  never cut along with the table. With `--metric`, every named metric is
+  shown unless `--limit` is given, which then shortens the view.
 - **Exactness.** One `exact` flag became `distinct_values_exact` and
   `distribution_exact`: VictoriaMetrics reports exact counts with a partial
   distribution.
@@ -300,12 +301,16 @@ or a review finding:
 - **OTLP source.** `--source otlp` reads the OTLP JSON file format, one
   `ExportMetricsServiceRequest` per line as the Collector's file exporter
   writes it; a file reader, not the Collector processor section 1 leaves
-  out. A series is a distinct metric name, resource, scope and data point
-  attribute set; resource and scope labels are counted but not flagged by
-  default (`Stats.ResourceLabels`); findings keep their recommendation but
-  carry no relabel options, and `fix` refuses the source. The decoder is
-  `encoding/json`, so no dependency was added. One document may be 64 MiB,
-  and the distinct series are capped at `--memory-limit` / 40 bytes. Checked
+  out. A series is a distinct label set of a metric after the data point's,
+  the resource's and the scope's labels are merged; resource and scope
+  labels are counted but not flagged by default (`Stats.ResourceLabels`);
+  findings keep their recommendation but carry no relabel options, and
+  `fix` refuses the source. The input is read token by token by a scanner
+  of the package's own, so no dependency was added and a document may be of
+  any size; what is held is bounded per element (names at 1,024 bytes,
+  attributes at 256 KiB, attribute lists at 1 MiB and 512 or 256 entries).
+  The distinct series are capped at half of `--memory-limit` / 48 bytes,
+  with de-duplication hashes seeded per run. Checked
   against files written by `otel/opentelemetry-collector-contrib:0.165.0`.
 - **Thanos, Mimir and Cortex, and the no-ranking rule.** Verified against
   Thanos 0.42.5, Grafana Mimir 3.2.5 and Cortex 1.21.1. Detection also reads
@@ -317,8 +322,27 @@ or a review finding:
   the default `--limit 20` rather than scanning every metric: `--metric` or
   `--limit 0` is the user's choice. Where a ranking exists, Q5's default run
   is 23 requests with the metadata call.
+- **Review round after Thanos, Mimir and Cortex.** Discovery that selects
+  no metric is a warning, not a silent empty report, and a backend that
+  gives no HTTP response is an error even with `--metric`. A server-side
+  summary that leaves out some of a metric's labels
+  (`source.MetricSummary.Partial`) makes the metric `complete: false`.
+  Metric names over 1,024 bytes, which the analysis refuses, are skipped
+  from a backend's list with one counted warning and refused as `--metric`.
+  Every API response decoded whole has its own read limit, sized from the
+  list entries its request allows, instead of one 64 MiB limit for all, and
+  a Mimir label values request asks for at most 10,000 values. With
+  `--source otlp`, `--memory-limit` is split: half for the analysis, half
+  for the source's set of distinct series.
+- **`fix` and shared config files.** `fix` takes no flag that leaves its
+  output unchanged: not `--pricing`, `--prices` or `--teams`, nor
+  `--format`, `--limit` and `--metric`. A `--config` file shared with
+  `analyze` and `top` may still carry those keys; `fix` skips them, and only
+  a key no command takes is an error.
 - **Release pipeline.** A `vX.Y.Z` tag on `main` runs `make check`, builds
   byte-reproducible archives for linux and darwin (amd64, arm64) and
-  windows/amd64 with checksums (`make dist`), pushes a multi-platform
+  windows/amd64 with checksums (`make dist`; the stamped commit hashes have
+  a fixed 12 digits, so the archives of a commit do not change as the
+  repository grows), pushes a multi-platform
   distroless image to ghcr.io (`make image`) and creates the GitHub release.
   It refuses a tag that is not on `main` and will not overwrite a release.
