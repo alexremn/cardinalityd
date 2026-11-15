@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -11,6 +13,7 @@ import (
 	"github.com/alexremn/cardinalityd/internal/analyze"
 	"github.com/alexremn/cardinalityd/internal/config"
 	"github.com/alexremn/cardinalityd/internal/heuristics"
+	"github.com/alexremn/cardinalityd/internal/source"
 	"github.com/alexremn/cardinalityd/internal/source/otlp"
 	"github.com/alexremn/cardinalityd/internal/source/promapi"
 )
@@ -84,31 +87,42 @@ type options struct {
 	printsRelabel bool
 }
 
-// register declares the flags. Commands that analyse a set of metrics also
-// get the selection and format flags.
+// register declares the flags. Commands that analyse a set of metrics
+// (analyze, top) also get the selection, format, cost and ownership flags
+// and read OTLP; fix does none of that, so it does not offer them.
 func (o *options) register(f *pflag.FlagSet, selection bool) {
-	f.StringVar(&o.source, "source", "", "where to read series from: scrape, prom-api or otlp (required)")
-	f.StringVarP(&o.target, "target", "t", "",
-		"scrape: URL, file or - for stdin; prom-api: base URL of the API; otlp: OTLP JSON file or - for stdin (required)")
+	sources, targets := "scrape or prom-api", "scrape: URL, file or - for stdin; prom-api: base URL of the API"
+	ignoreOTLP, memoryOTLP := "", ""
+	if selection {
+		sources, targets = "scrape, prom-api or otlp", targets+"; otlp: OTLP JSON file or - for stdin"
+		ignoreOTLP = ", and with --source otlp every label from resource attributes or the scope, which are counted but not flagged"
+		memoryOTLP = fmt.Sprintf(". With --source otlp half of it bounds the analysis and the other half the distinct series "+
+			"of the input, at %d bytes each", otlp.BytesPerSeries)
+	}
+	f.StringVar(&o.source, "source", "", "where to read series from: "+sources+" (required)")
+	f.StringVarP(&o.target, "target", "t", "", targets+" (required)")
 	if selection {
 		f.StringVar(&o.format, "format", formatTable, "output format: table or json")
 		f.IntVar(&o.limit, flagLimit, defaultLimit,
 			"prom-api: analyse the N metrics with the most series, 0 for all the backend lists (at most 10000; "+
 				"Grafana Mimir ranks at most 500); a backend that cannot rank metrics by size (Cortex, Mimir without "+
 				"its cardinality API) needs 0, at one request per metric, or --metric. "+
-				"scrape and otlp: everything is analysed, and top shows the N largest (analyze shows all unless set)")
+				"scrape and otlp: everything is analysed, and top shows the N largest (analyze shows all unless set). "+
+				"With --metric every named metric is analysed and shown, or the N largest of them when --limit is given")
 		f.StringArrayVar(&o.metrics, "metric", nil, "analyse only this metric (repeatable)")
 	}
 	f.IntVar(&o.topK, "top-k", analyze.DefaultTopK, "top values reported per label")
 	f.IntVar(&o.exactLimit, "exact-limit", analyze.DefaultExactLimit,
 		"distinct values per label counted exactly before switching to estimates")
 
-	f.StringVar(&o.pricing, "pricing", defaultPricing, "pricing provider for the cost estimates")
-	f.StringVar(&o.pricesFile, "prices", "", "price data file replacing the built-in one")
-	f.StringVar(&o.teamsFile, "teams", "", "ownership rules file attributing series to teams")
+	if selection {
+		// fix prints neither costs nor owners.
+		f.StringVar(&o.pricing, "pricing", defaultPricing, "pricing provider for the cost estimates")
+		f.StringVar(&o.pricesFile, "prices", "", "price data file replacing the built-in one")
+		f.StringVar(&o.teamsFile, "teams", "", "ownership rules file attributing series to teams")
+	}
 	f.StringArrayVar(&o.ignoreLabels, "ignore-label", nil,
-		"label the heuristics never flag (repeatable). It replaces the whole default list: le, quantile, instance, job, "+
-			"and with --source otlp every label from resource attributes or the scope, which are counted but not flagged")
+		"label the heuristics never flag (repeatable). It replaces the whole default list: le, quantile, instance, job"+ignoreOTLP)
 	f.Float64Var(&o.minConfidence, "min-confidence", heuristics.DefaultMinConfidence,
 		"findings below this confidence are not reported")
 
@@ -118,14 +132,14 @@ func (o *options) register(f *pflag.FlagSet, selection bool) {
 			"series fetched per metric; larger metrics are reported as incomplete")
 	f.DurationVar(&o.lookback, "lookback", promapi.DefaultLookback,
 		"prom-api with the series API (Prometheus, Thanos, Cortex, Mimir without its cardinality API): "+
-			"analyse series active within this window")
+			"analyse series active within this window; on VictoriaMetrics and Mimir's cardinality API it only "+
+			"sets the window of the label value samples")
 
 	f.DurationVar(&o.timeout, "timeout", defaultTimeout,
 		"longest wait for response headers, or for more of a response body; 0 for none")
 	f.DurationVar(&o.maxDuration, "max-duration", defaultMaxDuration, "stop the whole run after this long; 0 for no limit")
 	f.IntVar(&o.memoryLimitMiB, "memory-limit", defaultMemoryLimitMiB,
-		fmt.Sprintf("stop when the analysis needs more than this many MiB; 0 for no limit. "+
-			"With --source otlp it also caps the distinct series of the input, at %d bytes each", otlp.BytesPerSeries))
+		"stop when the analysis needs more than this many MiB; 0 for no limit"+memoryOTLP)
 	f.StringVar(&o.bearerTokenFile, "bearer-token-file", "",
 		"file holding a bearer token (or set "+envBearerToken+")")
 	f.StringVar(&o.basicUser, "basic-auth-user", "", "user for HTTP basic authentication")
@@ -159,8 +173,11 @@ func (o *options) validate() error {
 		return usagef("--limit must be at most %d with --source %s: a backend lists no more metrics than that", maxAPILimit, sourcePromAPI)
 	}
 	for _, m := range o.metrics {
-		if m == "" {
+		switch {
+		case m == "":
 			return usagef("--metric must not be empty")
+		case len(m) > source.MaxNameBytes:
+			return usagef("--metric is %d bytes long, more than the %d a metric name may have", len(m), source.MaxNameBytes)
 		}
 	}
 	if o.topK < 1 || o.topK > maxTopK {
@@ -216,20 +233,36 @@ func (o *options) validateSource() error {
 	return nil
 }
 
-// analyzeRows is how many metrics the detailed view shows; zero shows all.
-// A scrape or a file of OTLP is analysed in full whatever the limit, and
-// shown in full unless the user asked for less.
-func (o *options) analyzeRows() int {
-	if o.source != sourcePromAPI && !o.limitSet {
+// rows is how many metrics a table shows, the largest first; zero shows
+// all. A --limit given applies; without one, every metric named with
+// --metric is shown, and analyze (detailed) shows a scrape or a file of
+// OTLP in full.
+func (o *options) rows(detailed bool) int {
+	switch {
+	case o.limitSet:
+		return o.limit
+	case len(o.metrics) > 0, detailed && o.source != sourcePromAPI:
 		return 0
 	}
 	return o.limit
 }
 
+// analysisMemory is the part of --memory-limit, in bytes, that bounds the
+// analysis: all of it, but with --source otlp half, since the source's set
+// of distinct series takes the other half. Zero means no limit.
+func (o *options) analysisMemory() uint64 {
+	limit := uint64(o.memoryLimitMiB) << 20 //nolint:gosec // G115: validated as non-negative
+	if o.source == sourceOTLP {
+		return limit / 2
+	}
+	return limit
+}
+
 // otlpMaxSeries is how many distinct series an OTLP input may have: as many
-// as --memory-limit holds at what each costs the source; zero for no cap.
+// as half of --memory-limit holds at what each costs the source; zero for
+// no cap.
 func (o *options) otlpMaxSeries() uint64 {
-	return uint64(o.memoryLimitMiB) << 20 / otlp.BytesPerSeries //nolint:gosec // G115: validated as non-negative
+	return uint64(o.memoryLimitMiB) << 20 / 2 / otlp.BytesPerSeries //nolint:gosec // G115: validated as non-negative
 }
 
 // heuristicIgnore is the list of labels the heuristics skip: the user's,
@@ -280,7 +313,7 @@ func (o *options) httpSettings(getenv func(string) string) (string, config.HTTP,
 // the network unencrypted, and "" otherwise. Loopback targets are exempt:
 // nothing leaves the machine.
 func plaintextCredentialWarning(target string, h config.HTTP) string {
-	if h.BearerToken == "" && h.BasicUser == "" {
+	if h.BearerToken == "" && h.BasicUser == "" && !slices.ContainsFunc(h.Headers, isCredentialHeader) {
 		return ""
 	}
 	u, err := url.Parse(target)
@@ -295,4 +328,11 @@ func plaintextCredentialWarning(target string, h config.HTTP) string {
 		return ""
 	}
 	return fmt.Sprintf("credentials are sent unencrypted to %s: the target uses http, not https", u.Host)
+}
+
+// isCredentialHeader reports an extra header that carries credentials:
+// Authorization, Proxy-Authorization or Cookie, in any case.
+func isCredentialHeader(h config.Header) bool {
+	return strings.EqualFold(h.Name, "Authorization") || strings.EqualFold(h.Name, "Proxy-Authorization") ||
+		strings.EqualFold(h.Name, "Cookie")
 }

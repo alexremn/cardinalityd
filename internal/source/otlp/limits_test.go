@@ -93,3 +93,19 @@ func liveHeap() uint64 {
 	runtime.ReadMemStats(&m)
 	return m.HeapAlloc
 }
+
+func TestSeriesKey_IsSeededPerRun(t *testing.T) {
+	label := tagged{name: "a", value: "1"}
+	run, other := newBuilder(&recorder{}, 0), newBuilder(&recorder{}, 0)
+	key := func(b *builder) uint64 { return b.metricHash("m") + b.labelHash(label) }
+
+	first, again := key(run), key(run)
+
+	if first != again {
+		t.Error("one run hashes the same series differently")
+	}
+	// Equal by chance once in 2^64 runs.
+	if first == key(other) {
+		t.Error("two runs hash the same series alike: collisions could be prepared in advance")
+	}
+}

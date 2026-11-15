@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -172,7 +173,31 @@ func TestNewHTTPClient_StopsRedirectLoop(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "stopped after 5 redirects") {
 		t.Fatalf("GET error = %v, want redirect limit", err)
 	}
-	if got := len(rec.all()); got != maxRedirects {
-		t.Errorf("server saw %d requests, want %d", got, maxRedirects)
+	// The first request and five redirects; the sixth redirect is refused.
+	if got := len(rec.all()); got != maxRedirects+1 {
+		t.Errorf("server saw %d requests, want %d", got, maxRedirects+1)
+	}
+}
+
+func TestNewHTTPClient_FollowsFiveRedirects(t *testing.T) {
+	// Arrange: /r0 → /r1 → … → /r5, which answers.
+	rec := &recorder{}
+	srv := newServer(t, false, func(w http.ResponseWriter, r *http.Request) {
+		rec.add(r)
+		var n int
+		if _, err := fmt.Sscanf(r.URL.Path, "/r%d", &n); err == nil && n < maxRedirects {
+			http.Redirect(w, r, fmt.Sprintf("/r%d", n+1), http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	c := mustClient(t, HTTP{})
+
+	// Act
+	err := get(t, c, srv.URL+"/r0")
+
+	// Assert
+	if err != nil || len(rec.all()) != maxRedirects+1 {
+		t.Fatalf("GET = %v after %d requests; want success after %d", err, len(rec.all()), maxRedirects+1)
 	}
 }

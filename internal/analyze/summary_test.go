@@ -187,3 +187,18 @@ func TestSummary_Errors(t *testing.T) {
 		})
 	}
 }
+
+func TestSummary_PartialIsNotComplete(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		a := New(Options{})
+
+		err := a.Summary(source.MetricSummary{Metric: "m", Series: 4, Partial: partial, Labels: []source.LabelSummary{
+			{Name: "k", Series: 4, Distinct: 1, Top: []source.ValueCount{{Value: "v", Series: 4}}},
+		}})
+
+		got := a.Snapshot().Metrics
+		if err != nil || len(got) != 1 || got[0].Complete == partial || !got[0].Summarized || got[0].Series != 4 {
+			t.Errorf("partial %v: Metrics = %+v, %v; want complete %v, summarised, 4 series", partial, got, err, !partial)
+		}
+	}
+}

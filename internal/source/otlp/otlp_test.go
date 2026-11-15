@@ -304,7 +304,7 @@ func TestStream_UnnamedMetricsAreSkippedWithOneWarning(t *testing.T) {
 	if !slices.Equal(series, []string{"ok{}"}) {
 		t.Errorf("series = %q", series)
 	}
-	if len(stats.Warnings) != 1 || stats.Warnings[0] != "2 metrics without a name were skipped" {
+	if len(stats.Warnings) != 1 || stats.Warnings[0] != "2 metrics without a name were skipped (counted in every export that carries them)" {
 		t.Errorf("warnings = %q", stats.Warnings)
 	}
 }
@@ -318,21 +318,33 @@ func TestStream_UnusableAttributeKeysAreIgnoredWithOneWarning(t *testing.T) {
 	if !slices.Equal(series, []string{`m{a="1"}`}) {
 		t.Errorf("series = %q", series)
 	}
-	want := "2 attributes with an empty key or the reserved key __name__ were ignored"
+	want := "attributes with an empty key, the reserved key __name__ or a key that is not valid UTF-8 were left out of 1 series"
 	if len(stats.Warnings) != 1 || stats.Warnings[0] != want {
 		t.Errorf("warnings = %q, want %q", stats.Warnings, want)
 	}
 }
 
 func TestStream_EmptyInputWarns(t *testing.T) {
-	for _, in := range []string{"", " \n\t\n", "{}", `{"resourceMetrics":[]}`, doc(nil, noScope, metricOf("m", "gauge"))} {
-		series, stats := mustStream(t, in)
+	empty := "the input contains no metric data points"
+	tests := []struct {
+		in   string
+		want []string
+	}{
+		{"", []string{empty}},
+		{" \n\t\n", []string{empty}},
+		{`{"resourceMetrics":[]}`, []string{empty}},
+		{doc(nil, noScope, metricOf("m", "gauge")), []string{empty}},
+		// An object without any key of OTLP is not an empty export.
+		{"{}", []string{"1 document without resourceMetrics, resourceSpans, resourceLogs or resourceProfiles was ignored", empty}},
+	}
+	for _, tt := range tests {
+		series, stats := mustStream(t, tt.in)
 
 		if len(series) != 0 || stats.TotalSeries != 0 {
-			t.Errorf("%q: series = %q, stats = %+v", in, series, stats)
+			t.Errorf("%q: series = %q, stats = %+v", tt.in, series, stats)
 		}
-		if len(stats.Warnings) != 1 || stats.Warnings[0] != "the input contains no metric data points" {
-			t.Errorf("%q: warnings = %q", in, stats.Warnings)
+		if !slices.Equal(stats.Warnings, tt.want) {
+			t.Errorf("%q: warnings = %q, want %q", tt.in, stats.Warnings, tt.want)
 		}
 	}
 }
@@ -373,8 +385,16 @@ func TestStream_MalformedInput(t *testing.T) {
 			[]string{`metric "m"`, `attribute "k"`, "more than one"}},
 		{"two value kinds in the resource", doc([]string{attr("k", `{"stringValue":"a","boolValue":true}`)}, noScope),
 			[]string{`resource attribute "k"`, "more than one"}},
-		{"nesting beyond the decoder's depth", `{"resourceMetrics":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
-			[]string{"not OTLP JSON"}},
+		{"an array where a resourceMetrics belongs", `{"resourceMetrics":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
+			[]string{"field resourceMetrics.0", "an object", "found an array"}},
+		{"nesting beyond the limit in a skipped field", `{"future":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`,
+			[]string{"nested deeper than 128 levels"}},
+		{"an invalid escape in a skipped string", `{"future":"\x"}`, []string{"not OTLP JSON", "byte offset 12"}},
+		{"a control character in a skipped string", "{\"future\":\"a\nb\"}", []string{"not OTLP JSON"}},
+		{"a malformed number in a skipped field", `{"future":01}`, []string{"not OTLP JSON"}},
+		{"a misspelled literal in a skipped field", `{"future":nul}`, []string{"not OTLP JSON"}},
+		{"a missing colon", `{"resourceMetrics"[]}`, []string{"not OTLP JSON"}},
+		{"a trailing comma", `{"resourceMetrics":[],}`, []string{"not OTLP JSON"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -406,68 +426,6 @@ func TestStream_ErrorsQuoteNamesSafely(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "\x1b") || len(err.Error()) > 600 {
 		t.Errorf("error = %q: a name must be bounded and escaped", err)
 	}
-}
-
-func TestStream_DocumentSizeLimit(t *testing.T) {
-	small := doc(nil, noScope, metricOf("m", "gauge", point()))
-	tests := []struct {
-		name  string
-		limit int64
-		in    string
-		ok    bool
-	}{
-		{"a document exactly at the limit", int64(len(small)), small, true},
-		{"a document one byte over the limit", int64(len(small)) - 1, small, false},
-		{"documents each within the limit, together over it", int64(len(small)) + 1, small + "\n" + small + "\n" + small, true},
-		{"whitespace before a document counts toward it", int64(len(small)), "\n" + small, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			src, err := New(Options{Target: "-", Stdin: strings.NewReader(tt.in)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			src.maxDocument = tt.limit
-
-			_, err = src.Stream(context.Background(), &recorder{})
-
-			if tt.ok && err != nil {
-				t.Errorf("Stream: %v", err)
-			}
-			if !tt.ok && (err == nil || !strings.Contains(err.Error(), "exceeds the limit")) {
-				t.Errorf("error = %v, want the size limit", err)
-			}
-		})
-	}
-}
-
-func TestStream_RealDocumentLimitIs64MiB(t *testing.T) {
-	// A document of spaces one byte past the cap, generated as it is read.
-	src, err := New(Options{Target: "-", Stdin: &spaces{n: maxDocumentBytes + 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = src.Stream(context.Background(), &recorder{})
-
-	if err == nil || !strings.Contains(err.Error(), "exceeds the limit of 64 MiB") {
-		t.Errorf("error = %v, want the 64 MiB limit named", err)
-	}
-}
-
-// spaces reads as n bytes of whitespace.
-type spaces struct{ n int64 }
-
-func (s *spaces) Read(p []byte) (int, error) {
-	if s.n == 0 {
-		return 0, errors.New("spaces: read past the end")
-	}
-	n := min(int64(len(p)), s.n)
-	for i := range n {
-		p[i] = ' '
-	}
-	s.n -= n
-	return int(n), nil
 }
 
 func TestStream_File(t *testing.T) {

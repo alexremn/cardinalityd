@@ -15,6 +15,8 @@ import (
 )
 
 const (
+	// maxRedirects is how many redirects one request follows: six requests
+	// at most.
 	maxRedirects        = 5
 	maxIdleConnsPerHost = 32
 	maxCABytes          = 1 << 20
@@ -200,7 +202,8 @@ func (b *watchedBody) Close() error {
 // never full URLs, which may carry tokens in their query; hosts are quoted
 // because the redirect target comes from the server.
 func sameOrigin(req *http.Request, via []*http.Request) error {
-	if len(via) >= maxRedirects {
+	// via holds the requests already sent, so five redirects followed is six.
+	if len(via) > maxRedirects {
 		return fmt.Errorf("stopped after %d redirects", maxRedirects)
 	}
 	first := via[0].URL

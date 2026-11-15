@@ -41,6 +41,8 @@ type modelBackend struct {
 	clamp int
 	// ignoreLimit makes the names list ignore limit.
 	ignoreLimit bool
+	// note is a warning the names list and label values answers carry.
+	note string
 }
 
 func (b *modelBackend) handle(w http.ResponseWriter, _ *http.Request, req *request) {
@@ -211,6 +213,9 @@ func (b *modelBackend) names(w http.ResponseWriter, req *request) {
 		}
 	}
 	names, warnings := b.limited(slices.Sorted(maps.Keys(b.metrics)), req)
+	if b.note != "" {
+		warnings = append(warnings, b.note)
+	}
 	writeAny(b.t, w, map[string]any{"status": "success", "data": names, "warnings": warnings})
 }
 
@@ -223,6 +228,9 @@ func (b *modelBackend) labelValues(w http.ResponseWriter, req *request) {
 	}
 	slices.Sort(values)
 	values, warnings := b.limited(values, req)
+	if b.note != "" {
+		warnings = append(warnings, b.note)
+	}
 	writeAny(b.t, w, map[string]any{"status": "success", "data": values, "warnings": warnings})
 }
 

@@ -66,6 +66,9 @@ type fakeBackend struct {
 	// families is what /api/v1/metadata lists, family name to type; nil
 	// answers 404, like a backend without the endpoint.
 	families map[string]string
+	// oneSided is a label VictoriaMetrics' per-metric status lists with its
+	// series but not with its distinct values.
+	oneSided string
 }
 
 // declaredTypes reads the TYPE lines of a text exposition, which is what a
@@ -338,7 +341,9 @@ func (f *fakeBackend) metricStatus(metric, focusLabel string, topN int) map[stri
 	}
 	distinctCounts := make(map[string]int, len(distinct))
 	for label, values := range distinct {
-		distinctCounts[label] = len(values)
+		if label != f.oneSided {
+			distinctCounts[label] = len(values)
+		}
 	}
 	focus := []nameValue{}
 	if focusLabel != "" {

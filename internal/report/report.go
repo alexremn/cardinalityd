@@ -83,7 +83,8 @@ type Metric struct {
 	Series uint64  `json:"series"`
 	Share  float64 `json:"share"`
 	// Complete is false when the backend truncated the metric's series, so
-	// the label statistics describe a subset.
+	// the label statistics describe a subset of them, or when a backend
+	// summary left out some of its labels.
 	Complete                bool          `json:"complete"`
 	EstimatedMonthlyCostUSD float64       `json:"estimated_monthly_cost_usd"`
 	Labels                  []Label       `json:"labels"`

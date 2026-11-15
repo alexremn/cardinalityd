@@ -285,3 +285,23 @@ func TestApplyFile_FileErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyFile_SkipsKeysOfOtherCommands(t *testing.T) {
+	// Arrange: one file shared by commands that take different flags.
+	fs := newFlags(t)
+	path := writeTemp(t, "name: shared\nlimit: 5\npricing: datadog\n")
+
+	// Act
+	err := ApplyFile(path, fs, "limit", "pricing")
+
+	// Assert
+	if err != nil || mustGet(t, fs.GetString, "name") != "shared" {
+		t.Fatalf("ApplyFile() = %v; want the other commands' keys skipped", err)
+	}
+	if err := ApplyFile(writeTemp(t, "limt: 5\n"), fs, "limit"); err == nil || !strings.Contains(err.Error(), `unknown key "limt"`) {
+		t.Errorf("a key no command takes: err = %v; want it refused", err)
+	}
+	if err := ApplyFile(writeTemp(t, "limit: 5\nlimit: 6\n"), fs, "limit"); err == nil || !strings.Contains(err.Error(), "more than once") {
+		t.Errorf("a repeated skipped key: err = %v; want it refused", err)
+	}
+}

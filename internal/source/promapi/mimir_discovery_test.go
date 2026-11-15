@@ -103,3 +103,42 @@ func TestStream_MimirBoundsServerLabelNames(t *testing.T) {
 		t.Errorf("warning is %d bytes or carries control characters: %.120q", len(w), w)
 	}
 }
+
+func TestStream_SampleWarningsAreKept(t *testing.T) {
+	note := "store b unavailable"
+	tests := []struct {
+		name    string
+		handler func(t *testing.T) (handlerFunc, string)
+		want    string
+	}{
+		{"Mimir", func(t *testing.T) (handlerFunc, string) {
+			b := newMimir(t)
+			b.metrics = map[string][]map[string]string{"big_total": fixtureMetrics()["big_total"]}
+			b.note = note
+			return b.handle, "/prometheus"
+		}, `metric "big_total": label "id": value sample: store b unavailable`},
+		{"VictoriaMetrics", func(*testing.T) (handlerFunc, string) {
+			replies := vmSingle(map[string]reply{
+				"tsdb m":         ok(vmMetricTSDB("4", `[{"name":"k","value":4}]`, `[{"name":"k","value":9}]`)),
+				"tsdb m focus=k": ok(vmFocus(`[{"name":"x","value":4}]`)),
+				"values k":       ok(`{"status":"success","data":["y"],"warnings":["results truncated due to limit","` + note + `"]}`),
+			})
+			return replay(replies), ""
+		}, `metric "m": label "k": value sample: store b unavailable`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			handler, prefix := tt.handler(t)
+			f := newFake(t, prefix, handler)
+
+			// Act
+			stats, sink, err := streamModel(t, f, prefix, withTenant("t1"))
+
+			// Assert: the sample is kept, and so is what the backend said about it.
+			if err != nil || !slices.Equal(stats.Warnings, []string{tt.want}) || len(sink.summaries) != 1 {
+				t.Fatalf("Stream = %v, warnings %q; want %q", err, stats.Warnings, tt.want)
+			}
+		})
+	}
+}

@@ -64,6 +64,27 @@ func cutBy(warnings []string, n int) bool {
 	return false
 }
 
+// keptWarnings returns what a response's warnings say besides a cut, which
+// the caller reports in its own words: sanitised, at most maxKeptWarnings
+// of them, and a count of the rest.
+func keptWarnings(warnings []string) []string {
+	var out []string
+	dropped := 0
+	for _, w := range warnings {
+		switch _, isCut := cutFrom(w); {
+		case isCut:
+		case len(out) < maxKeptWarnings:
+			out = append(out, sanitize(w))
+		default:
+			dropped++
+		}
+	}
+	if dropped > 0 {
+		out = append(out, fmt.Sprintf("… and %d more", dropped))
+	}
+	return out
+}
+
 // seriesResult is what a series response says besides the series.
 type seriesResult struct {
 	truncated bool

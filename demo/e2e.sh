@@ -21,7 +21,7 @@ trap stack_down EXIT
 series_count() {
   local field="$1"
   shift
-  in_target wget -q -O - "$@" | sed -n "s/.*\"$field\":\([0-9]*\).*/\1/p"
+  in_target wget -q -O - "$@" | grep -o "\"$field\":[0-9]*" | head -n 1 | cut -d: -f2 || true
 }
 
 # holds <want> <field> <wget args...> succeeds once the count reaches want.
@@ -62,7 +62,7 @@ wait_for_backends() {
 }
 
 started=$SECONDS
-stack_up mimir cortex thanos-sidecar thanos-query
+stack_up mimir cortex thanos-sidecar thanos-query thanos-query-empty
 wait_for_backends
 echo "e2e: backends ready after $((SECONDS - started))s"
 compose --profile test run --rm e2e
@@ -88,5 +88,16 @@ for want in '"type": "otlp"' '"name": "fixture_uuid_requests_total"' '"warnings"
     exit 1
   fi
 done
+# A backend that cannot be reached is an error about reaching it, with exit
+# code 1, also when metrics are named.
+set +e
+out="$(compose --profile tool run --rm -T cardinalityd \
+  top --source prom-api --target http://no-such-host.invalid:9090 --metric up 2>&1)"
+code=$?
+set -e
+if [ "$code" -ne 1 ] || ! grep -qF 'cannot reach the backend: ' <<<"$out"; then
+  echo "binary run against an unreachable backend: exit $code, output: $out" >&2
+  exit 1
+fi
 compose --profile tool run --rm -T cardinalityd --version
 echo "e2e: ok after $((SECONDS - started))s"

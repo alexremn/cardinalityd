@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,8 +20,15 @@ const (
 	maxServerText = 300
 	// maxErrorText bounds the whole text of an error or warning.
 	maxErrorText = 1024
-	// smallBodyLimit bounds every response that is decoded whole.
-	smallBodyLimit = 64 << 20
+	// metadataBodyLimit bounds the metadata response, which is decoded as a
+	// stream.
+	metadataBodyLimit = 64 << 20
+	// entryBudget is what one entry of a list in a response decoded whole
+	// may take: a name or value of up to source.MaxNameBytes, its JSON, and
+	// half as much again.
+	entryBudget = 1536
+	// bodySlack covers the envelope and the members outside the lists.
+	bodySlack = 64 << 10
 	// errorBodyLimit bounds how much of a non-200 response is read.
 	errorBodyLimit = 64 << 10
 )
@@ -69,7 +77,7 @@ func (c *client) do(ctx context.Context, method, target string, form url.Values)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, transportError{err}
 	}
 	if resp.StatusCode == http.StatusOK {
 		return resp, nil
@@ -103,6 +111,13 @@ func (e *httpError) Error() string {
 }
 
 func (e *httpError) Unwrap() error { return e.known }
+
+// transportError is a request that got no HTTP response: the connection,
+// TLS or the wait for the headers failed, or the context ended.
+type transportError struct{ err error }
+
+func (e transportError) Error() string { return e.err.Error() }
+func (e transportError) Unwrap() error { return e.err }
 
 // isNotFound reports a 404 response anywhere in err's chain.
 func isNotFound(err error) bool {
@@ -154,22 +169,33 @@ type response[T any] struct {
 	Data     T        `json:"data"`
 }
 
+// bodyLimit is the read limit of a response decoded whole that holds at most
+// the given number of list entries, as the request asked for. Decoding
+// takes a multiple of it in memory, so it is sized per call rather than
+// once for all.
+func bodyLimit(entries int) int64 {
+	if entries >= (math.MaxInt64-bodySlack)/entryBudget {
+		return math.MaxInt64
+	}
+	return int64(entries)*entryBudget + bodySlack
+}
+
 // getJSON sends a GET request and decodes the data member of its response,
-// read through the small-body guard.
-func getJSON[T any](ctx context.Context, c *client, target string) (T, error) {
-	r, err := getResponse[T](ctx, c, target)
+// read through at most limit bytes.
+func getJSON[T any](ctx context.Context, c *client, target string, limit int64) (T, error) {
+	r, err := getResponse[T](ctx, c, target, limit)
 	return r.Data, err
 }
 
 // getResponse is getJSON returning the warnings too.
-func getResponse[T any](ctx context.Context, c *client, target string) (response[T], error) {
+func getResponse[T any](ctx context.Context, c *client, target string, limit int64) (response[T], error) {
 	var r response[T]
 	resp, err := c.do(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return r, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	dec := json.NewDecoder(newBoundedReader(resp.Body, smallBodyLimit, smallBodyLimit))
+	dec := json.NewDecoder(newBoundedReader(resp.Body, limit, limit))
 	// A type error in data still fills the envelope, and an API error
 	// explains it better than the decode error does.
 	err = dec.Decode(&r)
@@ -183,16 +209,16 @@ func getResponse[T any](ctx context.Context, c *client, target string) (response
 }
 
 // getObject sends a GET request and decodes its whole body, which carries
-// no API envelope (Grafana Mimir's cardinality API), through the small-body
-// guard.
-func getObject[T any](ctx context.Context, c *client, target string) (T, error) {
+// no API envelope (Grafana Mimir's cardinality API), read through at most
+// limit bytes.
+func getObject[T any](ctx context.Context, c *client, target string, limit int64) (T, error) {
 	var v T
 	resp, err := c.do(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return v, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if err := json.NewDecoder(newBoundedReader(resp.Body, smallBodyLimit, smallBodyLimit)).Decode(&v); err != nil {
+	if err := json.NewDecoder(newBoundedReader(resp.Body, limit, limit)).Decode(&v); err != nil {
 		var zero T
 		return zero, fmt.Errorf("decode response: %w", err)
 	}

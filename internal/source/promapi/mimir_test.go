@@ -119,7 +119,7 @@ func TestStream_MimirExactRequests(t *testing.T) {
 		{"/prometheus/api/v1/status/buildinfo", ""},
 		{"/prometheus/api/v1/status/tsdb", "limit=10&topN=10"},
 		{"/prometheus/api/v1/cardinality/label_values", "count_method=active&" + names + "__name__&limit=10"},
-		{"/prometheus/api/v1/metadata", "limit=10000"},
+		{"/prometheus/api/v1/metadata", "limit=10000&partial_response=false"},
 		{"/prometheus/api/v1/cardinality/label_names", "count_method=active&limit=151&selector=" + sel},
 		{"/prometheus/api/v1/cardinality/label_values",
 			"count_method=active&" + names + "__name__&" + names + "env&" + names + "id&limit=150&selector=" + sel},
@@ -208,7 +208,8 @@ func TestStream_MimirSplitsLabelNames(t *testing.T) {
 	}{
 		{"a label list cut at topN", 0, []int{100, 1}, 100,
 			[]string{`metric "wide": at least 100 labels; only those the backend listed were analysed`}},
-		{"more than 100 labels split", 300, []int{100, 100, 51}, 250, nil},
+		// 300 values per label: 33 names a request keep it to 10,000 values.
+		{"more labels than one request holds", 300, []int{33, 33, 33, 33, 33, 33, 33, 20}, 250, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

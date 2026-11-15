@@ -54,7 +54,7 @@ func FuzzMetadataStream(f *testing.F) {
 	}
 	keep := candidateFamilies([]target{{name: "m"}, {name: "m_total"}})
 	f.Fuzz(func(t *testing.T, body []byte) {
-		r := newBoundedReader(bytes.NewReader(body), smallBodyLimit, maxValueBytes)
+		r := newBoundedReader(bytes.NewReader(body), metadataBodyLimit, maxValueBytes)
 		families, err := decodeMetadata(r, keep)
 		if err != nil && families != nil {
 			t.Fatalf("decodeMetadata returned families %v with error %v", families, err)

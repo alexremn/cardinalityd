@@ -10,8 +10,11 @@ REPO_DIR="$(cd "$DEMO_DIR/.." && pwd)"
 WORK_DIR="$DEMO_DIR/.work"
 SEED="${E2E_SEED:-1}"
 SCALE="${E2E_SCALE:-2000}"
-GO_IMAGE="${GO_IMAGE:-golang:1.27.4-bookworm}"
-export E2E_SEED="$SEED" E2E_SCALE="$SCALE" GO_IMAGE
+# The Go toolchain image comes from the Dockerfile unless the Makefile passed it.
+GO_IMAGE="${GO_IMAGE:-$(sed -n 's/^ARG GO_IMAGE=//p' "$REPO_DIR/Dockerfile")}"
+# The Collector writes into a bind mount, so it runs as the invoking user.
+OTELCOL_USER="$(id -u):$(id -g)"
+export E2E_SEED="$SEED" E2E_SCALE="$SCALE" GO_IMAGE OTELCOL_USER
 
 compose() {
   docker compose --progress quiet -f "$DEMO_DIR/docker-compose.yml" "$@"
@@ -59,10 +62,15 @@ wait_for() {
   return 1
 }
 
+# The head's numSeries would also count Prometheus' own series (and series of
+# a scrape still being appended), so it could reach the fixture's count before
+# the fixture is complete. scrape_samples_scraped is written with the scrape
+# it describes, so it is the sample count of the last complete scrape.
 prometheus_has_fixture() {
   local want="$1" got
-  got="$(in_target wget -q -O - 'http://prometheus:9090/api/v1/status/tsdb?limit=1' |
-    sed -n 's/.*"numSeries":\([0-9]*\).*/\1/p')"
+  got="$(in_target wget -q -O - \
+    'http://prometheus:9090/api/v1/query?query=scrape_samples_scraped%7Bjob%3D%22fixture%22%7D' |
+    sed -n 's/.*"value":\[[0-9.]*,"\([0-9]*\)"\].*/\1/p')"
   [ -n "$got" ] && [ "$got" -ge "$want" ]
 }
 
@@ -92,10 +100,9 @@ stack_up() {
     echo "could not read the series count from $WORK_DIR/truth.json" >&2
     return 1
   fi
-  # The Collector runs as uid 10001 and writes into this bind mount.
+  # Created by this user, and the Collector runs as the same uid:gid.
   rm -rf "$WORK_DIR/otlp"
   mkdir -p "$WORK_DIR/otlp"
-  chmod 777 "$WORK_DIR/otlp"
 
   compose up -d --wait target prometheus victoriametrics otelcol "$@"
 

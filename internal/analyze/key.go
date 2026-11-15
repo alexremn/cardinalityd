@@ -6,6 +6,8 @@ import (
 	"unsafe"
 
 	"github.com/cespare/xxhash/v2"
+
+	"github.com/alexremn/cardinalityd/internal/source"
 )
 
 // MaxValueBytes is the longest label or owner value that is counted as it
@@ -19,7 +21,7 @@ const (
 	maxKeyBytes  = abbrevPrefix + len("…") + 16
 	// maxNameBytes bounds metric and label names; Prometheus rejects longer
 	// ones by default.
-	maxNameBytes = 1024
+	maxNameBytes = source.MaxNameBytes
 	hexDigits    = "0123456789abcdef"
 )
 

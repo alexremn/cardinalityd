@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +125,7 @@ func TestStream_PrometheusExactRequests(t *testing.T) {
 	wantGets := []struct{ path, query string }{
 		{"/prom/api/v1/status/buildinfo", ""},
 		{"/prom/api/v1/status/tsdb", "limit=1&topN=1"},
-		{"/prom/api/v1/metadata", "limit=10000"},
+		{"/prom/api/v1/metadata", "limit=10000&partial_response=false"},
 	}
 	for i, w := range wantGets {
 		r := reqs[i]
@@ -196,7 +197,7 @@ func TestStream_BackendDetection(t *testing.T) {
 	}{
 		{"prometheus", ok(promBuildInfo), promTSDB, BackendPrometheus, "3.16.0", 579,
 			[]string{"buildinfo", "tsdb", "metadata", "series prometheus_http_requests_total"}},
-		{"prometheus without buildinfo", reply{http.StatusInternalServerError, "oops"}, promTSDB, BackendPrometheus, "", 579,
+		{"Prometheus' shape without buildinfo is not named", reply{http.StatusInternalServerError, "oops"}, promTSDB, "", "", 579,
 			[]string{"buildinfo", "tsdb", "metadata", "series prometheus_http_requests_total"}},
 		{"victoriametrics ignores fake version", ok(vmBuildInfo), vmTSDBGlobal, BackendVictoriaMetrics, "", 40003,
 			[]string{"buildinfo", "tsdb", "metadata", "tsdb probe_big_total"}},
@@ -224,14 +225,50 @@ func TestStream_BackendDetection(t *testing.T) {
 }
 
 func TestStream_ZeroMetricsSelected(t *testing.T) {
-	empty := `{"status":"success","data":{"headStats":{"numSeries":0},"seriesCountByMetricName":[]}}`
-	f := newFake(t, "", replay(map[string]reply{"buildinfo": ok(promBuildInfo), "tsdb": ok(empty)}))
-	sink := newSink()
+	emptyTSDB := func(total int) handlerFunc {
+		return replay(map[string]reply{"buildinfo": ok(thanosBuildInfo), "tsdb": ok(
+			`{"status":"success","data":{"headStats":{"numSeries":` + strconv.Itoa(total) + `},"seriesCountByMetricName":[]}}`)})
+	}
+	emptyMimir := newMimir(t)
+	emptyMimir.metrics = map[string][]map[string]string{}
+	emptyCortex := newCortex(t)
+	emptyCortex.metrics = map[string][]map[string]string{}
+	tests := []struct {
+		name    string
+		handler handlerFunc
+		prefix  string
+		metrics []string
+		want    []string
+	}{
+		// Thanos Query answers so until it has found its stores.
+		{"an empty TSDB status", emptyTSDB(0), "", nil, []string{"the backend lists no metrics"}},
+		{"an empty list next to a series total", emptyTSDB(14282), "", nil,
+			[]string{"the backend lists no metrics, although it reports 14282 series"}},
+		{"an empty Mimir ranking", emptyMimir.handle, "/prometheus", nil, []string{"the backend lists no metrics"}},
+		{"an empty names list", emptyCortex.handle, "/prometheus", nil, []string{"the backend lists no metrics"}},
+		{"named metrics are never an empty selection", emptyTSDB(0), "", []string{"up"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			f := newFake(t, tt.prefix, tt.handler)
+			sink := newSink()
 
-	stats, err := newTestSource(t, f.URL, nil).Stream(context.Background(), sink)
+			// Act
+			stats, err := newTestSource(t, f.URL+tt.prefix, both(withTenant("t1"), func(o *Options) { o.Metrics = tt.metrics })).
+				Stream(context.Background(), sink)
 
-	if err != nil || stats.Backend != BackendPrometheus || sink.calls != 0 {
-		t.Fatalf("Stream = %+v, %v; sink calls %d; want no error and no sink call", stats, err, sink.calls)
+			// Assert: an empty report must not pass for a clean one.
+			if tt.metrics != nil {
+				if slices.ContainsFunc(stats.Warnings, func(w string) bool { return strings.Contains(w, "lists no metrics") }) {
+					t.Errorf("warnings = %q", stats.Warnings)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(stats.Warnings, tt.want) || len(sink.series)+len(sink.summaries) != 0 {
+				t.Errorf("Stream = %v, warnings %q; want %q", err, stats.Warnings, tt.want)
+			}
+		})
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/spf13/pflag"
@@ -19,7 +20,11 @@ const maxConfigBytes = 1 << 20
 
 // ApplyFile sets, from the YAML file at path, every flag that was not given
 // on the command line. Keys are flag names.
-func ApplyFile(path string, flags *pflag.FlagSet) error {
+//
+// One file may serve several commands: a key in elsewhere, a flag another
+// command takes, is skipped where flags lacks it. Any other key without a
+// flag is an error, so a typo cannot switch a setting off unnoticed.
+func ApplyFile(path string, flags *pflag.FlagSet, elsewhere ...string) error {
 	if path == "" {
 		return nil
 	}
@@ -33,7 +38,7 @@ func ApplyFile(path string, flags *pflag.FlagSet) error {
 	}
 	seen := make(map[string]bool, len(root.Content)/2)
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if err := applyKey(flags, root.Content[i], root.Content[i+1], seen); err != nil {
+		if err := applyKey(flags, root.Content[i], root.Content[i+1], seen, elsewhere); err != nil {
 			return fmt.Errorf("config file %s: %w", path, err)
 		}
 	}
@@ -69,7 +74,7 @@ func decodeMapping(data []byte) (*yaml.Node, error) {
 	return root, nil
 }
 
-func applyKey(flags *pflag.FlagSet, keyNode, valueNode *yaml.Node, seen map[string]bool) error {
+func applyKey(flags *pflag.FlagSet, keyNode, valueNode *yaml.Node, seen map[string]bool, elsewhere []string) error {
 	if keyNode.Kind != yaml.ScalarNode {
 		return fmt.Errorf("line %d: key must be a flag name", keyNode.Line)
 	}
@@ -83,7 +88,10 @@ func applyKey(flags *pflag.FlagSet, keyNode, valueNode *yaml.Node, seen map[stri
 	}
 	seen[key] = true
 	flag := flags.Lookup(key)
-	if flag == nil {
+	switch {
+	case flag == nil && slices.Contains(elsewhere, key):
+		return nil
+	case flag == nil:
 		return fmt.Errorf("line %d: unknown key %q", keyNode.Line, key)
 	}
 	values, err := nodeValues(valueNode)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -29,12 +30,26 @@ import (
 // metricNameLabel is the label under which ownership rules see the metric name.
 const metricNameLabel = "__name__"
 
+// otherCommandsFlags lists the flags another command takes and flags lacks,
+// whose keys a config file shared between commands may carry.
+func otherCommandsFlags(flags *pflag.FlagSet) []string {
+	all := pflag.NewFlagSet("all", pflag.ContinueOnError)
+	(&options{}).register(all, true)
+	var out []string
+	all.VisitAll(func(f *pflag.Flag) {
+		if flags.Lookup(f.Name) == nil {
+			out = append(out, f.Name)
+		}
+	})
+	return out
+}
+
 // run executes the whole pipeline: source, analysis, report.
 func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 	flags := cmd.Flags()
 	explicit := map[string]bool{}
 	flags.Visit(func(f *pflag.Flag) { explicit[f.Name] = true })
-	if err := config.ApplyFile(o.configFile, flags); err != nil {
+	if err := config.ApplyFile(o.configFile, flags, otherCommandsFlags(flags)...); err != nil {
 		return report.Report{}, usageError{err: err}
 	}
 	o.limitSet = flags.Changed(flagLimit)
@@ -74,7 +89,8 @@ func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 	// Nothing that was asked for exists: an empty report would pass for a
 	// clean one.
 	missing := missingMetrics(o.metrics, snapshot)
-	if len(missing) > 0 && len(missing) == len(o.metrics) {
+	// missingMetrics lists each name once, however often it was given.
+	if len(missing) > 0 && len(missing) == len(slices.Compact(slices.Sorted(slices.Values(o.metrics)))) {
 		return report.Report{}, nothingAnalyzedError(missing, stats)
 	}
 
@@ -120,7 +136,7 @@ func (o *options) analyze(ctx context.Context, src source.Source, rules *attribu
 		ExactLimit:  o.exactLimit,
 		TopK:        o.topK,
 		Owner:       ownerFunc(rules),
-		MemoryLimit: limit,
+		MemoryLimit: o.analysisMemory(),
 	})
 	var sink source.Sink = analyzer
 	// The API selects metrics server-side; the other sources read everything.
@@ -135,7 +151,7 @@ func (o *options) analyze(ctx context.Context, src source.Source, rules *attribu
 	case errors.Is(err, otlp.ErrSeriesLimit):
 		// --metric does not help: the series are counted before it selects.
 		return stats, analyze.Snapshot{}, fmt.Errorf(
-			"%w; raise --memory-limit, of which each distinct series takes %d bytes, or narrow the input, "+
+			"%w; raise --memory-limit, half of which holds the distinct series at %d bytes each, or narrow the input, "+
 				"for example with fewer exports or a filter processor in the Collector", err, otlp.BytesPerSeries)
 	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return stats, analyze.Snapshot{}, fmt.Errorf("stopped after --max-duration %s: %w", o.maxDuration, err)

@@ -50,11 +50,14 @@ Definitions used below:
 Sent once, first. No parameters. Used to name the backend and its version;
 any failure is ignored. An `application` of `Grafana Mimir` identifies
 Mimir. A `version` whose major version is 0 marks Thanos Query, once the
-TSDB status (section 2) also has Prometheus' shape. The version is reported
-for Prometheus, Thanos and Mimir; VictoriaMetrics answers with a fixed fake
-version, which is not used. Cortex does not serve this endpoint by default
-(404), so it, like any backend the two calls cannot identify, is reported
-without a name.
+TSDB status (section 2) also has Prometheus' shape; without a version,
+Thanos Query cannot be told from Prometheus, so such a backend is left
+unnamed (both are analysed the same way). The version is reported for
+Prometheus, Thanos and Mimir, and also, without a name, when the TSDB
+status is missing or failed; VictoriaMetrics answers with a fixed fake
+version, which is not used once the TSDB status has identified it. Cortex
+does not serve this endpoint by default (404), so it, like any backend the
+two calls cannot identify, is reported without a name.
 
 Cost: negligible; the server returns a constant.
 
@@ -81,14 +84,25 @@ What the answer leads to:
 - The response carries `warnings`: the call counts as failed, as below, and
   its numbers are not used. Thanos Query turns a failing store into a
   warning next to zeroed numbers, still with status 200.
-- `headStats` and a 0.x build version → Thanos Query; `headStats` →
-  Prometheus; `totalSeries` without `headStats` → VictoriaMetrics; anything
-  else → unidentified. In all four cases the answer gives the per-metric
-  series ranking used to pick the metrics and, except for an unidentified
-  backend, the total series count. At most `N` metrics are ever taken from
-  it, even if a server returns more.
+- `headStats` and a 0.x build version → Thanos Query; `headStats` and
+  another version → Prometheus; `headStats` without a version →
+  unidentified; `totalSeries` without `headStats` → VictoriaMetrics;
+  anything else → unidentified. In all cases the answer gives the
+  per-metric series ranking used to pick the metrics and, when it has
+  `headStats` or `totalSeries`, the total series count. At most `N` metrics
+  are ever taken from it, even if a server returns more.
   With `--limit 0` on a backend that lists 10 000 or more metric names, only
   the 10 000 with the most series are analysed, and a warning says so.
+  A listed name longer than 1 024 bytes, which the analysis would refuse,
+  is skipped without a request, and one warning counts such names; a name
+  that long given with `--metric` is refused before any request. A
+  ranking that lists no metric, with none named, gives a warning that the
+  backend lists no metrics, with the series total next to it when that is
+  not zero: Thanos Query answers so until it has found its stores. Both
+  hold for the rankings of sections 3 and 4 too.
+- No HTTP response at all (connection refused, a DNS or TLS failure, no
+  response headers within `--timeout`): the run stops with an error saying
+  the backend cannot be reached, also when metrics were named.
 - 404: the backend has no TSDB status and no other bounded way to rank
   metrics by size (Cortex, or an older or different server); see section 4.
 - A 401 asking for a tenant (`no org id`) stops the run with an error that
@@ -97,6 +111,11 @@ What the answer leads to:
   that metric, with the same advice.
 - Any other failure stops the run with an error unless metrics were named
   explicitly; then it continues with the series strategy and a warning.
+
+The response is read through at most `4 × 10 000` list entries' worth of
+bytes (58.7 MiB, see "Read limits" below), whatever `N` is: it is one call
+per run, and a server that ignores a smaller `N` is still cut by the tool
+rather than failing the run.
 
 Thanos Query sums the statistics of its stores without deduplicating them:
 behind replicated Prometheus servers both the total and the per-metric
@@ -145,7 +164,9 @@ What the answer leads to:
   explicitly; then it continues with the series strategy and a warning.
 
 Cost: computed from the ingesters' in-memory index, not cached by default
-(observed: 1.6 ms and +1.7 MiB for `limit=500` over 114 287 series).
+(observed: 1.6 ms and +1.7 MiB for `limit=500` over 114 287 series). The
+response is read through at most `N + 1` list entries' worth of bytes
+(0.8 MiB at 500).
 
 ## 4. Backends that cannot rank metrics by size
 
@@ -159,16 +180,22 @@ unasked:
   front. No further discovery call is sent.
 - With `--limit 0`, one more call lists the metric names:
 
-  `GET /api/v1/label/__name__/values?start=…&end=…&limit=10000&partial_response=false`
+  `GET /api/v1/label/__name__/values?start=…&end=…&limit=10001&partial_response=false`
 
   Every listed name is then analysed with the series strategy, one series
   call per name. The names are sorted, repeats and empty names dropped, and
-  at most 10 000 kept even if a server returns more. When the list holds
-  10 000 names, or the backend warns that it cut it, a warning says that
-  only the first names were analysed, and that they are the first by name,
-  not the largest. Mimir sends a "may be truncated" warning whenever a
-  per-tenant cap lowered the limit, whether or not anything was cut; it
-  counts only when the list holds as many names as the cap it names.
+  at most 10 000 kept. The limit is one more than that, so that a list of
+  exactly 10 000 names is known to be whole. When the backend returns more
+  than 10 000 names, or warns that it cut its list, a warning says that
+  only part of the names it lists were analysed, a subset not chosen by
+  size: which names a backend returns when it cuts its list is its own
+  choice (Prometheus keeps the first by name). Mimir sends a "may be
+  truncated" warning whenever a per-tenant cap lowered the limit, whether
+  or not anything was cut; it counts only when the list holds as many names
+  as the cap it names. Any other warning the backend sends with the list
+  is kept as a warning of the run (`metric names: …`, at most ten, then a
+  count of the rest). The response is read through at most 10 001 list
+  entries' worth of bytes (14.7 MiB).
 - With any other limit (the default is 20), the run stops before any further
   request, with an error naming both ways forward: `--metric`, or
   `--limit 0` at one series request per metric name.
@@ -178,7 +205,7 @@ window; no samples are read (observed on Cortex: 1.3 ms and +3 MiB).
 
 ## 5. Metadata
 
-`GET /api/v1/metadata?limit=10000`
+`GET /api/v1/metadata?limit=10000&partial_response=false`
 
 Sent once, after the calls of sections 1 to 4 and before any per-metric
 call, and only when at least one metric was selected. Used only for each
@@ -190,7 +217,8 @@ counter, and so on.
 
 The response is decoded as a stream. Only the families that can decide a
 selected metric's type are kept: the metric's own name and the family it
-derives from by a suffix. Every other family is skipped without being
+derives from by a suffix, at most two per metric, found in time linear in
+the length of the name. Every other family is skipped without being
 retained, so memory is bounded by the number of selected metrics whatever
 the server sends. A family's type is used only when all of its entries
 agree on one of `counter`, `gauge`, `histogram`, `gaugehistogram`,
@@ -202,7 +230,14 @@ never decides. VictoriaMetrics' spelling `gauge histogram` is read as
 Why `limit`: Grafana Mimir pushes it down to its ingesters; without it,
 every ingester would walk and send the tenant's whole metadata. Why no
 `limit_per_metric`: it keeps an arbitrary entry when targets disagree, so a
-type could change from one run to the next. Prometheus applies `limit` only
+type could change from one run to the next. Why `partial_response=false`:
+with its default partial response, Thanos Query answers with the families
+of the stores that answered when one fails, so types could come from a
+subset; the parameter asks it to fail instead (a store failing among
+several was not provoked here; a querier with no reachable store answers
+`{}` either way, which leaves the types out). Prometheus, VictoriaMetrics,
+Mimir and Cortex were seen to answer the same with it as without it, and so
+did Thanos Query with its store up. Prometheus applies `limit` only
 when it writes the response, so it bounds what is sent, not what is
 gathered, and returns an arbitrary subset that differs between calls. A
 response listing 10 000 or more families may be such a subset: reading
@@ -225,10 +260,18 @@ therefore in flight from the client at any moment, on top of none from
 sections 1 to 5, which complete before the workers start.
 
 A metric whose calls fail is reported with a warning. If the ranking in
-section 2 or 3 listed a series count for it, it also stays in the results
-with that count, marked incomplete, so a metric too large to fetch does not
-drop out of the ranking. A listed metric that turns out to have no series
+section 2 or 3 listed a series count for it, or some of its series had
+arrived, it also stays in the results, marked incomplete, with the larger of
+that count and the series received, so a metric too large to fetch does not
+drop out of the ranking. A metric whose series were cut (6a) is counted the
+same way. A listed metric that turns out to have no series
 is left out of the results with a warning that explains why.
+
+A summarised metric (6b, 6c) whose labels could not all be analysed — a
+label list cut at `T` or `T′`, a label in only one of VictoriaMetrics'
+lists, a label Mimir left out of its answer — keeps its series count but is
+marked incomplete, with a warning naming the cause. A failed value sample
+does not make it incomplete.
 
 ### 6a. Series strategy (Prometheus, Thanos Query, Cortex, Mimir without the cardinality API, an unidentified backend)
 
@@ -255,9 +298,9 @@ VictoriaMetrics 1.156, Mimir 3.2.5 and Cortex 1.21.1 were seen to ignore it.
 
 The result counts as truncated when the client stops early (below), when a
 warning mentions truncation (Prometheus, Thanos Query, Mimir and Cortex
-send `results truncated due to limit`), or when Mimir's clamp warning (`results may be
-truncated due to querier.max-series-query-limit (requested limit: …,
-enforced: N)`) comes with at least `N` series. Mimir sends that
+send `results truncated due to limit`), or when Mimir's clamp warning
+(`results may be truncated due to querier.max-series-query-limit
+(requested limit: …, enforced: N)`) comes with at least `N` series. Mimir sends that
 warning whenever a per-tenant cap lowered the requested limit, also when
 nothing was cut, so with fewer than `N` series the result is complete; when
 it decides, its text is kept as a warning.
@@ -314,15 +357,18 @@ analysed with its server-side TSDB status aggregation instead. Per metric
 4. `GET /api/v1/label/<label>/values?match[]={__name__="<metric>"}&start=…&end=…&limit=S&partial_response=false`
    — once per label from step 3 that has more distinct values than step 3
    returned. Gives up to `S` further values used for pattern detection. A
-   failure here is a warning only.
+   failure here is a warning only, and so is any warning the backend sends
+   with the values, other than about cutting them at `S`.
 
 The label name is escaped as a single path segment (including `.` and `..`),
 so it cannot address a different endpoint. Each list in a TSDB status
 response is cut to `T` entries, and each label values response to `S`, even if
 the server returns more. A TSDB status response with warnings counts as
-failed. A label is analysed only when it appears in both
-the series-per-label and the distinct-values-per-label list; one missing from
-either has an unknown count and is left out with a warning. This caps the
+failed. Steps 1 and 3 are read through at most `4 × T + 1` list entries'
+worth of bytes, step 4 through `S`. A label is analysed only when it
+appears in both the series-per-label and the distinct-values-per-label
+list; one missing from either has an unknown count and is left out with a
+warning. This caps the
 number of labels per metric at `T`. When either list comes back with `T`
 entries, a warning says that only the labels the backend listed were
 analysed.
@@ -349,10 +395,12 @@ Per metric, every cardinality call with `count_method=active`:
    `__name__` are kept, and when the metric has more, a warning says that
    only the labels the backend listed were analysed.
 2. `GET /api/v1/cardinality/label_values?selector={__name__="<metric>"}&label_names[]=__name__&label_names[]=<label>…&limit=T′&count_method=active`
-   — `__name__` and the labels from step 1, in name order, at most 100
-   names per request (Mimir's default maximum, per-tenant
-   `label_values_max_cardinality_label_names_per_request`), so
-   ⌈(1 + labels) / 100⌉ requests.
+   — `__name__` and the labels from step 1, in name order, at most
+   `P` = min(100, ⌊10 000 / `T′`⌋) names per request, so
+   ⌈(1 + labels) / `P`⌉ requests. 100 is Mimir's default maximum
+   (per-tenant `label_values_max_cardinality_label_names_per_request`);
+   below it, `P` keeps a request to at most 10 000 values in all: 100 names
+   at the default `T′` of 100, 20 at 500.
    Gives, per label, its distinct values, the series that carry it and its
    top `T′` values by series count. The metric's series count is the
    `__name__` entry's; the response's `series_count_total` is the
@@ -361,10 +409,14 @@ Per metric, every cardinality call with `count_method=active`:
    metric without a `__name__` entry has no series.
 3. `GET /api/v1/label/<label>/values?match[]={__name__="<metric>"}&start=…&end=…&limit=S&partial_response=false`
    — once per label with more distinct values than step 2 returned, as in
-   6b. A failure here is a warning only.
+   6b. A failure here is a warning only, and so are the backend's own
+   warnings with it, as in 6b.
 
 Each top list is cut to `T′` entries and each label values response to `S`,
 even if the server returns more; the label name is escaped as in 6b.
+Step 1 is read through at most `min(T′ + 1, 500)` list entries' worth of
+bytes, step 2 through `P × (T′ + 1)` (at most 14.9 MiB), step 3 through
+`S`.
 
 Cost: steps 1 and 2 read the ingesters' in-memory index for the metric; no
 samples are read and nothing is cached by default. Observed for a metric of
@@ -374,8 +426,31 @@ all transferring kilobytes, against +348 MiB and 15 MB for its series
 call. The per-tenant limits that apply are `cardinality_analysis_enabled`
 (off by default) and `cardinality_analysis_max_results` (500).
 
-All responses of the calls in sections 1 to 4, 6b and 6c are read through a
-64 MiB limit.
+## Read limits
+
+Every response other than the series (6a) and the metadata (section 5),
+which are decoded as streams, is decoded whole, and decoding takes several
+times the bytes read. Each such call is therefore read through a limit
+sized from what it asked for: `entries × 1.5 KiB + 64 KiB`, where
+`entries` is the number of list entries the request allows (1.5 KiB is a
+name or value of up to 1 024 bytes, its JSON, and half as much again; the
+64 KiB cover the envelope). A response that exceeds its limit fails like
+any other answer the tool cannot read.
+
+| Call | Entries | Limit at the defaults |
+|---|---|---|
+| Build info (1) | 0 | 64 KiB |
+| Global TSDB status (2) | `4 × 10 000`: four lists of the largest `N` | 58.7 MiB |
+| Mimir ranking (3) | `N + 1` | 0.8 MiB at `N` = 500 |
+| Names list (4) | 10 001 | 14.7 MiB |
+| Per-metric TSDB status (6b, steps 1 and 3) | `4 × T + 1` | 0.7 MiB at `T` = 100, 5.9 MiB at 1 000 |
+| Mimir label names (6c, step 1) | `min(T′ + 1, 500)` | 0.2 MiB at `T′` = 100 |
+| Mimir label values (6c, step 2) | `P × (T′ + 1)` | 14.9 MiB at most |
+| Label value sample (6b, 6c) | `S` | 448 KiB at `S` = 256 |
+
+The metadata response is read through 64 MiB, and abandoned once more than
+1 MiB arrives within one family; the series response has its own bounds
+(6a).
 
 ## Server-side limits
 
@@ -433,11 +508,11 @@ requests = 3 + Σ over metrics (1 + F + labels needing a value sample)
 ```
 
 Summary strategy on Grafana Mimir, with `L` the number of labels of a metric
-(at most `T′`):
+(at most `T′`) and `P` the label names per request (6c):
 
 ```
-requests = 4 + Σ over metrics (1 + ⌈(1 + L) / 100⌉ + labels needing a value sample)
-         ≤ 4 + M × (1 + ⌈(1 + T′) / 100⌉ + T′)
+requests = 4 + Σ over metrics (1 + ⌈(1 + L) / P⌉ + labels needing a value sample)
+         ≤ 4 + M × (1 + ⌈(1 + T′) / P⌉ + T′)
 ```
 
 With the defaults (`T` = `T′` = 100) that is at most 201 requests per metric
@@ -469,11 +544,12 @@ that selects no metric stops after its discovery calls.
 - No followed redirects: a 3xx answer to any call is reported as an error.
 
 Server-provided text is bounded and has its control characters replaced
-before it reaches an error or a warning: 300 bytes for an error message, a
-server warning or a metric name the backend sent, 1 024 bytes for a whole
-warning. A plain-text error body is never quoted; only the two answers the
-tool recognises (`no org id` and Mimir's disabled cardinality API) are
-named. User information in the base URL is never printed, whether or not
+before it reaches an error or a warning: 300 bytes for each piece of it (an
+error type, an error message, a server warning, a metric or label name),
+and 1 024 bytes for the text of an error the tool passes on, and of a
+per-metric warning after its `metric "<name>": ` prefix. A plain-text
+error body is never quoted; only the two answers the tool recognises
+(`no org id` and Mimir's disabled cardinality API) are named. User information in the base URL is never printed, whether or not
 the URL parses.
 
 ## `--source scrape`
@@ -493,4 +569,4 @@ as `/federate` with a broad `match[]`, is the caller's choice.
 No request at all: the target is a file or stdin, and a URL is refused as a
 usage error. The HTTP flags (`--timeout`, the credential options,
 `--header`, the TLS options) have no effect and are reported as warnings
-when given.
+when given on the command line (not when they come from `--config`).

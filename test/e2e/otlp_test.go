@@ -23,9 +23,12 @@ import (
 // (demo/otelcol.yaml). E2E_OTLP_FILE names the file; E2E_SEED and E2E_SCALE
 // the fixture.
 func TestOTLPCollectorFile(t *testing.T) {
+	// A missing variable fails, as in e2e_test.go: skipping would let a
+	// misconfigured run pass without checking the OTLP path.
 	path := os.Getenv("E2E_OTLP_FILE")
 	if path == "" {
-		t.Skip("E2E_OTLP_FILE is not set: point it at the output of the Collector's file exporter to run this test")
+		t.Fatal("E2E_OTLP_FILE is not set: run these tests through demo/e2e.sh, " +
+			"or point it at the output of the Collector's file exporter")
 	}
 	want := otlpTruth(t)
 

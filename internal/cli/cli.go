@@ -97,11 +97,12 @@ func newRoot(streams IO) *cobra.Command {
 		Long: `cardinalityd analyses the cardinality of Prometheus, OpenMetrics and
 OpenTelemetry metrics.
 
-It reads series from a scraped exposition endpoint, from the HTTP API of a
-Prometheus-compatible backend, or from an OTLP JSON file such as the
-OpenTelemetry Collector's file exporter writes, and reports per metric:
-series, labels, distinct values, top values and entropy per label, an
-estimated cost, and labels whose values look unbounded.`,
+It reads series from an exposition (a /metrics endpoint, a file or stdin),
+from the HTTP API of a Prometheus-compatible backend, or from OTLP JSON (a
+file such as the OpenTelemetry Collector's file exporter writes, or stdin).
+It reports per metric its series, and per label the distinct values, top
+values and entropy, with an estimated cost and the labels whose values look
+unbounded.`,
 		Version:       buildinfo.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -186,7 +187,7 @@ func newAnalyze(streams IO) *cobra.Command {
 				printWarnings(streams.Stderr, r.Warnings)
 				return o.strictly(output.WriteJSON(streams.Stdout, r), r.Warnings, r.Metrics)
 			}
-			return o.strictly(report.WriteAnalyze(streams.Stdout, r, o.analyzeRows()), r.Warnings, r.Metrics)
+			return o.strictly(report.WriteAnalyze(streams.Stdout, r, o.rows(true)), r.Warnings, r.Metrics)
 		},
 	}
 	o.register(cmd.Flags(), true)
@@ -209,7 +210,7 @@ func newTop(streams IO) *cobra.Command {
 				printWarnings(streams.Stderr, r.Warnings)
 				return o.strictly(output.WriteJSON(streams.Stdout, r), r.Warnings, r.Metrics)
 			}
-			return o.strictly(report.WriteTop(streams.Stdout, r, o.limit), r.Warnings, r.Metrics)
+			return o.strictly(report.WriteTop(streams.Stdout, r, o.rows(false)), r.Warnings, r.Metrics)
 		},
 	}
 	o.register(cmd.Flags(), true)
@@ -217,7 +218,8 @@ func newTop(streams IO) *cobra.Command {
 }
 
 func newFix(streams IO) *cobra.Command {
-	o := &options{format: formatTable, printsRelabel: true}
+	// The report fix builds on still prices its series, with the default.
+	o := &options{format: formatTable, printsRelabel: true, pricing: defaultPricing}
 	cmd := &cobra.Command{
 		Use:   "fix METRIC --source scrape|prom-api --target TARGET",
 		Short: "Suggest relabel configuration for the findings on one metric",
@@ -246,7 +248,8 @@ recommendation.`,
 			warnings := slices.Clone(r.Warnings)
 			if len(r.Metrics) == 1 && !r.Metrics[0].Complete {
 				warnings = append(warnings, fmt.Sprintf(
-					"metric %q is incomplete: only part of its series was analysed, so findings may be missing", metric))
+					"metric %q is incomplete: only part of it was analysed (some of its series or labels), "+
+						"so findings may be missing", metric))
 			}
 			printWarnings(streams.Stderr, warnings)
 			return o.strictly(fix.WriteYAML(streams.Stdout, metric, report.Suggestions(r, metric)), warnings, r.Metrics)

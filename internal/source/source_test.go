@@ -1,6 +1,11 @@
 package source
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestTypeOf(t *testing.T) {
 	families := map[string]string{
@@ -83,5 +88,61 @@ func TestTypeOf(t *testing.T) {
 func TestTypeOf_NilFamilies(t *testing.T) {
 	if got := TypeOf(nil, "http_requests_total"); got != "" {
 		t.Errorf("TypeOf(nil) = %q, want unknown", got)
+	}
+}
+
+func TestTypeFamilies(t *testing.T) {
+	tests := []struct {
+		metric string
+		want   []string
+	}{
+		{"x_bucket", []string{"x_bucket", "x"}},
+		{"x_gcount", []string{"x_gcount", "x"}},
+		{"x_count", []string{"x_count", "x"}},
+		{"a_b_total", []string{"a_b_total", "a_b"}},
+		{"z_created", []string{"z_created", "z"}},
+		{"w_info", []string{"w_info", "w"}},
+		{"_total", []string{"_total", ""}},
+		{"plain", []string{"plain"}},
+		{"q_seconds", []string{"q_seconds"}},
+		{"", []string{""}},
+	}
+	for _, tt := range tests {
+		if got := TypeFamilies(tt.metric); !slices.Equal(got, tt.want) {
+			t.Errorf("TypeFamilies(%q) = %q, want %q", tt.metric, got, tt.want)
+		}
+	}
+}
+
+// TestTypeFamilies_AreWhatTypeOfReads checks the two against each other: a
+// declaration on any other family never changes TypeOf's answer.
+func TestTypeFamilies_AreWhatTypeOfReads(t *testing.T) {
+	for _, metric := range []string{"x_bucket", "x_gsum", "a_b_total", "x_created", "plain", "_total", "a__total"} {
+		for _, typ := range []string{TypeCounter, TypeGauge, TypeHistogram, TypeGaugeHistogram, TypeSummary, TypeInfo, TypeStateSet} {
+			for i := range len(metric) + 1 {
+				family := metric[:i]
+				got := TypeOf(map[string]string{family: typ}, metric)
+				if got != "" && !slices.Contains(TypeFamilies(metric), family) {
+					t.Errorf("TypeOf(%s=%s, %q) = %q, but TypeFamilies does not list %q", family, typ, metric, got, family)
+				}
+			}
+		}
+	}
+}
+
+func TestTypeFamilies_IsLinear(t *testing.T) {
+	// A hostile name of a megabyte of underscores.
+	name := strings.Repeat("_", 1<<20)
+	done := make(chan []string, 1)
+
+	go func() { done <- TypeFamilies(name) }()
+
+	select {
+	case got := <-done:
+		if len(got) != 1 {
+			t.Errorf("TypeFamilies = %d families, want only the name itself", len(got))
+		}
+	case <-time.After(time.Second):
+		t.Fatal("TypeFamilies did not return within a second")
 	}
 }

@@ -40,27 +40,33 @@ func (s *Source) discover(ctx context.Context, w window) (plan, error) {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return plan{}, ctxErr
 	}
+	// What build info said is kept whichever way discovery goes.
+	stats := source.Stats{BackendVersion: info.Version}
+	var unreachable transportError
 	switch {
+	case errors.As(err, &unreachable):
+		// Neither naming metrics nor any per-metric call can help.
+		return plan{stats: stats}, fmt.Errorf("cannot reach the backend: %w", boundedError(unreachable))
 	case info.Application == mimirApplication:
 		// Mimir has no TSDB status; its cardinality API ranks instead.
 		return s.discoverMimir(ctx, w, info.Version)
 	case err == nil:
 		return s.rankByTSDB(&st, info.Version), nil
 	case errors.Is(err, errNoTenant), errors.Is(err, errThanosReceive):
-		return plan{}, boundedError{err}
+		return plan{stats: stats}, boundedError{err}
 	case isNotFound(err):
-		return s.withoutRanking(ctx, w, source.Stats{}, "the backend has no TSDB status, so it cannot rank metrics by size", err)
+		return s.withoutRanking(ctx, w, stats, "the backend has no TSDB status, so it cannot rank metrics by size", err)
 	case len(s.opts.Metrics) == 0:
-		return plan{}, fmt.Errorf("TSDB status unavailable, so the metrics must be named explicitly: %w", boundedError{err})
+		return plan{stats: stats}, fmt.Errorf("TSDB status unavailable, so the metrics must be named explicitly: %w", boundedError{err})
 	}
-	return s.namedOnly(source.Stats{}, "TSDB status unavailable", err), nil
+	return s.namedOnly(stats, "TSDB status unavailable", err), nil
 }
 
 // buildInfo returns what the backend reports about itself, or nothing when
 // the call fails: a failure is not worth a warning, the answer only names
 // the backend.
 func (s *Source) buildInfo(ctx context.Context) buildInfo {
-	info, err := getJSON[buildInfo](ctx, s.client, s.client.endpoint(nil, "api", "v1", "status", "buildinfo"))
+	info, err := getJSON[buildInfo](ctx, s.client, s.client.endpoint(nil, "api", "v1", "status", "buildinfo"), bodyLimit(0))
 	if err != nil {
 		return buildInfo{}
 	}
@@ -84,7 +90,9 @@ func (s *Source) rankByTSDB(st *tsdbStatus, version string) plan {
 			"the backend lists at least %d metric names; only the %d with the most series were analysed",
 			maxTSDBLimit, maxTSDBLimit))
 	}
-	p.targets = selectTargets(&s.opts, st.SeriesCountByMetricName, tsdbLimit(&s.opts))
+	var tooLong int
+	p.targets, tooLong = selectTargets(&s.opts, st.SeriesCountByMetricName, tsdbLimit(&s.opts))
+	selectionWarnings(&p.stats, p.targets, tooLong)
 	return p
 }
 
@@ -109,31 +117,48 @@ func (s *Source) withoutRanking(ctx context.Context, w window, stats source.Stat
 func (s *Source) namedOnly(stats source.Stats, reason string, cause error) plan {
 	stats.Warnings = append(stats.Warnings,
 		reason+", analysing the named metrics with the series API: "+boundedError{cause}.Error())
-	return plan{stats: stats, targets: selectTargets(&s.opts, nil, 0)}
+	targets, _ := selectTargets(&s.opts, nil, 0)
+	return plan{stats: stats, targets: targets}
 }
 
 // scanNames selects every metric name the backend lists in the window, at
-// most maxNameList of them, in name order.
+// most maxNameList of them, in name order. It asks for one name more than
+// it keeps, so that a list of exactly maxNameList names is known to be
+// whole.
 func (s *Source) scanNames(ctx context.Context, w window, stats source.Stats) (plan, error) {
 	q := url.Values{
 		"start":            {w.start},
 		"end":              {w.end},
-		"limit":            {strconv.Itoa(maxNameList)},
+		"limit":            {strconv.Itoa(maxNameList + 1)},
 		"partial_response": {"false"},
 	}
-	r, err := getResponse[[]string](ctx, s.client, s.client.endpoint(q, "api", "v1", "label", "__name__", "values"))
+	r, err := getResponse[[]string](ctx, s.client, s.client.endpoint(q, "api", "v1", "label", "__name__", "values"),
+		bodyLimit(maxNameList+1))
 	if err != nil {
 		return plan{stats: stats}, fmt.Errorf("metric names: %w", boundedError{err})
 	}
-	names := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(r.Data))), func(n string) bool { return n == "" })
-	if len(r.Data) >= maxNameList || cutBy(r.Warnings, len(r.Data)) {
+	for _, warning := range keptWarnings(r.Warnings) {
+		stats.Warnings = append(stats.Warnings, "metric names: "+warning)
+	}
+	tooLong := 0
+	names := slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(r.Data))), func(n string) bool {
+		if len(n) > source.MaxNameBytes {
+			tooLong++
+			return true
+		}
+		return n == ""
+	})
+	if len(r.Data) > maxNameList || cutBy(r.Warnings, len(r.Data)) {
+		// Which names a backend returns when it cuts its list is its own
+		// choice: Prometheus keeps the first by name, others need not.
 		names = names[:min(len(names), maxNameList)]
 		stats.Warnings = append(stats.Warnings, fmt.Sprintf(
-			"only the first %d metric names the backend lists were analysed: the first by name, not the largest", len(names)))
+			"only %d of the metric names the backend lists were analysed, a subset not chosen by size", len(names)))
 	}
 	targets := make([]target, len(names))
 	for i, n := range names {
 		targets[i] = target{name: n}
 	}
+	selectionWarnings(&stats, targets, tooLong)
 	return plan{stats: stats, targets: targets}, nil
 }

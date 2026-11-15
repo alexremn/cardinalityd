@@ -269,6 +269,25 @@ func TestFix_WarnsWhenTheMetricIsIncomplete(t *testing.T) {
 	}
 }
 
+func TestFix_WarnsWhenASummaryLeftOutLabels(t *testing.T) {
+	// Arrange: VictoriaMetrics gives one count of env and not the other, so
+	// the summary covers the metric's series but not all of its labels.
+	text, _ := fixture(t, 30)
+	backend := newFakeBackend(t, parseExposition(t, text))
+	backend.oneSided = "env"
+	server := backend.victoriaMetrics()
+
+	// Act
+	got := run(t, "", nil, "fix", "fixture_uuid_requests_total", "--source", "prom-api", "--target", server.URL, "--strict")
+
+	// Assert
+	want := `warning: metric "fixture_uuid_requests_total" is incomplete: only part of it was analysed ` +
+		`(some of its series or labels), so findings may be missing`
+	if !strings.Contains(got.stderr, want) || got.code != ExitIncomplete {
+		t.Errorf("exit %d, stderr = %q; want %q and exit %d", got.code, got.stderr, want, ExitIncomplete)
+	}
+}
+
 func TestMaxDurationStopsTheRun(t *testing.T) {
 	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()

@@ -1,5 +1,5 @@
-// Command cardinalityd analyses the cardinality of Prometheus and OpenMetrics
-// metrics.
+// Command cardinalityd analyses the cardinality of Prometheus, OpenMetrics
+// and OpenTelemetry metrics.
 package main
 
 import (

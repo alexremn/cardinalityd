@@ -2,8 +2,10 @@ package promapi
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -51,7 +53,7 @@ func TestStream_IdentifiesTheBackend(t *testing.T) {
 		{"Grafana Mimir without the cardinality API", mimirOff.handle, "/prometheus", BackendMimir, "3.2.5", 0},
 		{"Cortex cannot be identified", cortex.handle, "/prometheus", "", "", 0},
 		{"an unknown TSDB status shape", replay(map[string]reply{"buildinfo": ok(thanosBuildInfo), "tsdb": ok(unknownTSDB)}), "", "", "", 0},
-		{"Prometheus' shape without build info", replay(map[string]reply{"tsdb": ok(promTSDB)}), "", BackendPrometheus, "", 579},
+		{"Prometheus' shape without build info could be Thanos", replay(map[string]reply{"tsdb": ok(promTSDB)}), "", "", "", 579},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -247,5 +249,60 @@ func TestStream_HostileTSDBWarningIsSanitised(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "the response has 2 warnings") {
 		t.Errorf("err = %.200q", err)
+	}
+}
+
+func TestStream_UnreachableBackend(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	tlsOnly := httptest.NewTLSServer(http.NotFoundHandler())
+	defer tlsOnly.Close()
+	for _, tt := range []struct{ name, base, cause string }{
+		{"connection refused", closed.URL, "connection refused"},
+		{"TLS failure", tlsOnly.URL, "certificate"},
+	} {
+		for _, metrics := range [][]string{nil, {"up"}} {
+			t.Run(fmt.Sprintf("%s, metrics %q", tt.name, metrics), func(t *testing.T) {
+				// Act
+				_, err := newTestSource(t, tt.base, func(o *Options) { o.Metrics = metrics }).Stream(context.Background(), newSink())
+
+				// Assert: about reaching the backend, not about naming metrics.
+				if err == nil || !strings.HasPrefix(err.Error(), "cannot reach the backend: ") ||
+					!strings.Contains(err.Error(), tt.cause) || strings.Contains(err.Error(), "named") {
+					t.Fatalf("err = %v; want the transport failure", err)
+				}
+			})
+		}
+	}
+}
+
+func TestStream_KeepsWhatBuildInfoSaid(t *testing.T) {
+	cortexBuildInfo := `{"status":"success","data":{"version":"1.21.1","revision":"abc","branch":"HEAD"}}`
+	tests := []struct {
+		name    string
+		tsdb    reply
+		metrics []string
+		wantErr bool
+	}{
+		{"no TSDB status, named metrics", reply{http.StatusNotFound, promNotFound}, []string{"up"}, false},
+		{"no TSDB status, a limit", reply{http.StatusNotFound, promNotFound}, nil, true},
+		{"failed TSDB status, named metrics", reply{http.StatusInternalServerError, "oops"}, []string{"up"}, false},
+		{"failed TSDB status, no metrics", reply{http.StatusInternalServerError, "oops"}, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Arrange
+			f := newFake(t, "", replay(map[string]reply{
+				"buildinfo": ok(cortexBuildInfo), "tsdb": tt.tsdb, "series up": ok(seriesBody(numbered("up", 1)...)),
+			}))
+
+			// Act
+			stats, err := newTestSource(t, f.URL, func(o *Options) { o.Metrics = tt.metrics; o.Limit = 5 }).Stream(context.Background(), newSink())
+
+			// Assert
+			if (err != nil) != tt.wantErr || stats.Backend != "" || stats.BackendVersion != "1.21.1" {
+				t.Errorf("Stream = %+v, %v; want version 1.21.1 kept, no backend name", stats, err)
+			}
+		})
 	}
 }

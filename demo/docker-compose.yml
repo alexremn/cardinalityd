@@ -51,6 +51,8 @@ services:
   # (no shell, no wget), so it has no healthcheck; lib.sh waits for its file.
   otelcol:
     image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    # Runs as the invoking user (set by lib.sh) so it can write the bind mount.
+    user: ${OTELCOL_USER:-10001:10001}
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     volumes:
       - ./otelcol.yaml:/etc/otelcol-contrib/config.yaml:ro
@@ -78,6 +80,17 @@ services:
       - --http-address=0.0.0.0:10902
       - --endpoint=thanos-sidecar:10901
     depends_on: [thanos-sidecar]
+
+  # A querier whose only store never answers: it lists no metrics, as a real
+  # one does until it has found its stores.
+  thanos-query-empty:
+    profiles: [test]
+    image: quay.io/thanos/thanos:v0.42.5
+    command:
+      - query
+      - --grpc-address=0.0.0.0:10901
+      - --http-address=0.0.0.0:10902
+      - --endpoint=nowhere.invalid:10901
 
   mimir:
     profiles: [test]
@@ -107,7 +120,8 @@ services:
   # Runs the Go end-to-end tests against the live backends.
   e2e:
     profiles: [test]
-    image: ${GO_IMAGE:-golang:1.27.4-bookworm}
+    # lib.sh always sets GO_IMAGE (from the Dockerfile); keep this default equal to it.
+    image: ${GO_IMAGE:-golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea}
     working_dir: /src
     environment:
       GOFLAGS: -buildvcs=false
@@ -115,6 +129,7 @@ services:
       E2E_PROMETHEUS_URL: http://prometheus:9090
       E2E_VICTORIAMETRICS_URL: http://victoriametrics:8428
       E2E_THANOS_URL: http://thanos-query:10902
+      E2E_THANOS_EMPTY_URL: http://thanos-query-empty:10902
       E2E_MIMIR_URL: http://mimir:9009/prometheus
       E2E_CORTEX_URL: http://cortex:9009/prometheus
       E2E_OTLP_FILE: /src/demo/.work/otlp/metrics.jsonl

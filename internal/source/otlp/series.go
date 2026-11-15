@@ -2,22 +2,17 @@ package otlp
 
 import (
 	"cmp"
-	"context"
-	"errors"
 	"fmt"
+	"hash/maphash"
 	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/cespare/xxhash/v2"
-
 	"github.com/alexremn/cardinalityd/internal/source"
 )
 
 const (
-	// ctxCheckEvery is how many data points pass between context checks.
-	ctxCheckEvery = 4096
 	// maxQuoteBytes bounds how much of a name an error repeats.
 	maxQuoteBytes = 256
 
@@ -41,223 +36,244 @@ type tagged struct {
 	origin      origin
 }
 
-// builder turns documents into distinct series and collects the Stats.
+// shared is what every series of one scope has in common: the resource's
+// and the scope's labels, sorted, one per name, with their hashes, so that
+// a data point costs only its own attributes.
+type shared struct {
+	ready  bool
+	labels []tagged
+	hashes []uint64 // 0 for an empty value
+	sum    uint64   // of hashes
+	index  map[string]int
+}
+
+// builder turns data points into distinct series and collects the Stats.
+//
+// What it keeps for the whole run: one hash per distinct series, at most
+// maxSeries of them; the types of metrics with a delivered series and the
+// names among them with two types; and the label names of delivered
+// series by where they came from. Names are at most source.MaxNameBytes
+// long, and the analysis keeps and counts every one of them too, so its
+// --memory-limit ends a run of ever new names before these maps matter.
 type builder struct {
 	sink source.Sink
 
-	// seen holds one hash per delivered series, at most maxSeries of them:
-	// every export of a cumulative stream repeats a series.
-	// ponytail: a 64-bit hash collision would drop a distinct series; the
-	// odds are about 1 in a million at five million series. Keep full keys
-	// if that ever matters.
+	// seen holds the keys of delivered series: every export of a cumulative
+	// stream repeats a series. A key is the sum, modulo 2^64, of a hash of
+	// the metric name and one of each label, all seeded per run, so that a
+	// data point's key is the scope's sum adjusted by its own labels, and a
+	// file cannot be prepared to make two series collide.
+	// ponytail: an accidental collision of two keys would drop a distinct
+	// series; the odds are about 1 in a million at five million series.
+	// Keep full keys if that ever matters.
 	seen      map[uint64]struct{}
 	maxSeries uint64
-	digest    xxhash.Digest
+	seed      maphash.Seed
+	hash      maphash.Hash
 	total     uint64
 	points    uint64
+	work      int // since the last context check
 
-	types map[string]string
-	// Label names by the origin of their value in a data point.
+	types     map[string]string
+	conflicts map[string]struct{}
+	conflict  string // the first name with two types
+	// Label names by the origin of their value in a series.
 	resourceNames, pointNames map[string]struct{}
 
-	unnamed, badKeys, otherSignals uint64
+	unnamed, badNames, kindless, badSeries, unknownSeries, otherSignals, unknownDocs uint64
+	kindlessExample, unknownExample                                                  string
 
-	shared []tagged // the current resource and scope
-	buf    []tagged
 	labels []source.Label
 }
 
 func newBuilder(sink source.Sink, maxSeries uint64) *builder {
-	return &builder{
+	b := &builder{
 		sink:          sink,
 		seen:          map[uint64]struct{}{},
 		maxSeries:     maxSeries,
+		seed:          maphash.MakeSeed(),
 		types:         map[string]string{},
+		conflicts:     map[string]struct{}{},
 		resourceNames: map[string]struct{}{},
 		pointNames:    map[string]struct{}{},
 	}
+	b.hash.SetSeed(b.seed)
+	return b
 }
 
-func (b *builder) document(ctx context.Context, doc *document) error {
-	if doc.SnakeCase {
-		return errors.New("field resource_metrics: OTLP JSON uses lowerCamelCase field names, resourceMetrics, " +
-			"not the protobuf field names")
+func (b *builder) metricHash(name string) uint64 {
+	b.hash.Reset()
+	_ = b.hash.WriteByte(0)
+	_, _ = b.hash.WriteString(name)
+	return b.hash.Sum64()
+}
+
+func (b *builder) labelHash(t tagged) uint64 {
+	b.hash.Reset()
+	_ = b.hash.WriteByte(1)
+	_, _ = b.hash.WriteString(t.name)
+	// 0xff cannot occur in a name or value: both are valid UTF-8.
+	_ = b.hash.WriteByte(0xff)
+	_, _ = b.hash.WriteString(t.value)
+	return b.hash.Sum64()
+}
+
+// byName orders labels by name, then by where they came from.
+func byName(x, y tagged) int {
+	return cmp.Or(strings.Compare(x.name, y.name), cmp.Compare(x.origin, y.origin))
+}
+
+// prepare sets sh to the labels of resource and sc: the resource wins over
+// the scope, and within the resource the first of a repeated key.
+func (b *builder) prepare(sh *shared, resource []tagged, sc scope) {
+	sh.labels = append(sh.labels[:0], resource...)
+	if sc.name != "" {
+		sh.labels = append(sh.labels, tagged{name: scopeNameLabel, value: sc.name, origin: fromScope})
 	}
-	// One file exporter can serve the pipelines of several signals.
-	if len(doc.ResourceMetrics) == 0 && (doc.ResourceSpans || doc.ResourceLogs || doc.ResourceProfiles) {
-		b.otherSignals++
-		return nil
+	if sc.version != "" {
+		sh.labels = append(sh.labels, tagged{name: scopeVersionLabel, value: sc.version, origin: fromScope})
 	}
-	for i := range doc.ResourceMetrics {
-		rm := &doc.ResourceMetrics[i]
-		for j := range rm.ScopeMetrics {
-			sm := &rm.ScopeMetrics[j]
-			if err := b.share(rm.Resource.Attributes, sm.Scope); err != nil {
-				return err
+	sh.labels = firstOfEach(sh.labels)
+	sh.hashes, sh.sum = sh.hashes[:0], 0
+	if sh.index == nil {
+		sh.index = map[string]int{}
+	}
+	clear(sh.index)
+	for i, t := range sh.labels {
+		var h uint64
+		if t.value != "" {
+			h = b.labelHash(t)
+		}
+		sh.hashes = append(sh.hashes, h)
+		sh.sum += h
+		sh.index[t.name] = i
+	}
+	sh.ready = true
+	b.work += len(sh.labels)
+}
+
+// firstOfEach sorts labels by name, keeping the first of each name: the
+// lowest origin, and within one origin the first written.
+func firstOfEach(labels []tagged) []tagged {
+	slices.SortStableFunc(labels, byName)
+	out := labels[:0]
+	for _, t := range labels {
+		if len(out) == 0 || out[len(out)-1].name != t.name {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// series delivers the series of one data point unless it was seen before,
+// and reports whether it was new. Data point attributes win over the
+// resource's, and those over the scope; within one list the first of a
+// repeated key wins. A winning empty value means the label is absent. A
+// repeat costs only its own attributes; a new series also the shared ones.
+func (b *builder) series(m *metricState, point []tagged, sh *shared, found issues) (bool, error) {
+	point = firstOfEach(point)
+	key := m.hash + sh.sum
+	for _, t := range point {
+		if i, ok := sh.index[t.name]; ok {
+			key -= sh.hashes[i]
+		}
+		if t.value != "" {
+			key += b.labelHash(t)
+			if _, ok := b.pointNames[t.name]; !ok {
+				b.pointNames[t.name] = struct{}{}
 			}
-			for k := range sm.Metrics {
-				if err := b.metric(ctx, &sm.Metrics[k]); err != nil {
-					return err
-				}
-			}
 		}
 	}
-	return nil
-}
-
-// share converts the labels every series of one scope carries.
-func (b *builder) share(attrs []keyValue, sc scope) error {
-	var err error
-	b.shared, err = b.appendAttributes(b.shared[:0], attrs, fromResource)
-	if err != nil {
-		return fmt.Errorf("resource %w", err)
-	}
-	if sc.Name != "" {
-		b.shared = append(b.shared, tagged{name: scopeNameLabel, value: sc.Name, origin: fromScope})
-	}
-	if sc.Version != "" {
-		b.shared = append(b.shared, tagged{name: scopeVersionLabel, value: sc.Version, origin: fromScope})
-	}
-	return nil
-}
-
-func (b *builder) metric(ctx context.Context, m *metric) error {
-	typ, pts, err := m.data()
-	if err != nil {
-		return fmt.Errorf("metric %s: %w", quote(m.Name), err)
-	}
-	if m.Name == "" {
-		b.unnamed++
-		b.points += uint64(len(pts))
-		return nil
-	}
-	if _, known := b.types[m.Name]; !known && typ != "" {
-		b.types[m.Name] = typ
-	}
-	for i := range pts {
-		if b.points%ctxCheckEvery == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		b.points++
-		if err := b.series(m.Name, pts[i].Attributes); err != nil {
-			return fmt.Errorf("metric %s: %w", quote(m.Name), err)
-		}
-	}
-	return nil
-}
-
-// data returns the metric's type and data points. A metric without data
-// has neither.
-func (m *metric) data() (typ string, pts []dataPoint, err error) {
-	kinds := 0
-	if m.Gauge != nil {
-		kinds++
-		typ, pts = source.TypeGauge, m.Gauge.DataPoints
-	}
-	if m.Sum != nil {
-		kinds++
-		typ, pts = source.TypeGauge, m.Sum.DataPoints
-		if m.Sum.IsMonotonic {
-			typ = source.TypeCounter
-		}
-	}
-	for _, h := range []*points{m.Histogram, m.ExponentialHistogram} {
-		if h != nil {
-			kinds++
-			typ, pts = source.TypeHistogram, h.DataPoints
-		}
-	}
-	if m.Summary != nil {
-		kinds++
-		typ, pts = source.TypeSummary, m.Summary.DataPoints
-	}
-	if kinds > 1 {
-		return "", nil, errors.New("it sets more than one of gauge, sum, histogram, exponentialHistogram and summary")
-	}
-	return typ, pts, nil
-}
-
-// series delivers the series of one data point unless it was seen before.
-// Data point attributes win over the resource's, and those over the scope;
-// within one list the first of a repeated key wins. A winning empty value
-// means the label is absent.
-func (b *builder) series(name string, attrs []keyValue) error {
-	var err error
-	b.buf, err = b.appendAttributes(b.buf[:0], attrs, fromPoint)
-	if err != nil {
-		return err
-	}
-	b.buf = append(b.buf, b.shared...)
-	slices.SortStableFunc(b.buf, func(x, y tagged) int {
-		return cmp.Or(strings.Compare(x.name, y.name), cmp.Compare(x.origin, y.origin))
-	})
-	b.labels = b.labels[:0]
-	for i, t := range b.buf {
-		if (i > 0 && t.name == b.buf[i-1].name) || t.value == "" {
-			continue
-		}
-		b.labels = append(b.labels, source.Label{Name: t.name, Value: t.value})
-	}
-	// Before the duplicate check: which series comes first must not decide
-	// where a label is said to come from.
-	b.noteOrigins()
-	s := source.Series{Metric: name, Labels: b.labels}
-	key := seriesKey(&b.digest, s)
 	if _, dup := b.seen[key]; dup {
-		return nil
+		return false, nil
 	}
 	if b.maxSeries > 0 && uint64(len(b.seen)) >= b.maxSeries {
-		return fmt.Errorf("%w: the input has more than %d distinct series", ErrSeriesLimit, b.maxSeries)
+		return false, fmt.Errorf("%w: the input has more than %d distinct series", ErrSeriesLimit, b.maxSeries)
 	}
 	b.seen[key] = struct{}{}
-	if err := b.sink.Series(s); err != nil {
-		return err
+	b.work += len(sh.labels)
+	if err := b.sink.Series(source.Series{Metric: m.name, Labels: b.merge(point, sh.labels)}); err != nil {
+		return false, err
 	}
 	b.total++
-	return nil
-}
-
-// noteOrigins records where the labels of the data point just converted
-// came from.
-func (b *builder) noteOrigins() {
-	for i, t := range b.buf {
-		if (i > 0 && t.name == b.buf[i-1].name) || t.value == "" {
-			continue
-		}
-		names := b.resourceNames
-		if t.origin == fromPoint {
-			names = b.pointNames
-		}
-		if _, ok := names[t.name]; !ok {
-			names[t.name] = struct{}{}
+	if found.badKey {
+		b.badSeries++
+	}
+	if found.unknownKind != "" {
+		b.unknownSeries++
+		if b.unknownExample == "" {
+			b.unknownExample = found.unknownKind
 		}
 	}
+	return true, nil
 }
 
-// appendAttributes converts attributes into labels. An empty key, which the
-// specification forbids, and __name__, which the series contract reserves,
-// cannot be labels; they are counted and left out.
-func (b *builder) appendAttributes(out []tagged, attrs []keyValue, o origin) ([]tagged, error) {
-	for i := range attrs {
-		kv := &attrs[i]
-		if kv.Key == "" || kv.Key == metricNameLabel {
-			b.badKeys++
-			continue
+// merge builds a series' labels from the data point's and the shared ones,
+// both sorted with one entry per name, and records where each came from.
+func (b *builder) merge(point, common []tagged) []source.Label {
+	b.labels = b.labels[:0]
+	add := func(t tagged) {
+		if t.value == "" {
+			return
 		}
-		value, err := valueString(&kv.Value)
-		if err != nil {
-			return nil, fmt.Errorf("attribute %s: %w", quote(kv.Key), err)
+		b.labels = append(b.labels, source.Label{Name: t.name, Value: t.value})
+		if _, ok := b.resourceNames[t.name]; !ok && t.origin != fromPoint {
+			b.resourceNames[t.name] = struct{}{}
 		}
-		out = append(out, tagged{name: kv.Key, value: value, origin: o})
 	}
-	return out, nil
+	i, j := 0, 0
+	for i < len(point) || j < len(common) {
+		switch {
+		case j == len(common) || i < len(point) && point[i].name < common[j].name:
+			add(point[i])
+			i++
+		case i == len(point) || common[j].name < point[i].name:
+			add(common[j])
+			j++
+		default:
+			// The data point wins.
+			add(point[i])
+			i, j = i+1, j+1
+		}
+	}
+	return b.labels
+}
+
+// metricDone takes note of a metric once it has been read. Its type is
+// recorded only when one of its series was delivered, so that metrics
+// without data cannot grow the map; a name seen with another type keeps
+// the first.
+func (b *builder) metricDone(m *metricState) {
+	switch {
+	case m.badName:
+		b.badNames++
+	case m.name == "":
+		b.unnamed++
+	case m.kind == "":
+		b.kindless++
+		if b.kindlessExample == "" {
+			b.kindlessExample = m.name
+		}
+	case m.points == 0:
+	default:
+		prev, known := b.types[m.name]
+		switch {
+		case known && prev != m.typ:
+			if _, counted := b.conflicts[m.name]; !counted {
+				b.conflicts[m.name] = struct{}{}
+				if b.conflict == "" {
+					b.conflict = m.name
+				}
+			}
+		case !known && m.delivered:
+			b.types[m.name] = m.typ
+		}
+	}
 }
 
 // stats reports what has been read so far.
 func (b *builder) stats() source.Stats {
-	st := source.Stats{TotalSeries: b.total, ResourceLabels: []string{}}
+	st := source.Stats{TotalSeries: b.total, ResourceLabels: []string{}, Warnings: b.warnings()}
 	if len(b.types) > 0 {
 		st.MetricTypes = b.types
 	}
@@ -266,38 +282,63 @@ func (b *builder) stats() source.Stats {
 			st.ResourceLabels = append(st.ResourceLabels, name)
 		}
 	}
-	if b.unnamed > 0 {
-		st.Warnings = append(st.Warnings, fmt.Sprintf("%d metrics without a name were skipped", b.unnamed))
-	}
-	if b.badKeys > 0 {
-		st.Warnings = append(st.Warnings, fmt.Sprintf(
-			"%d attributes with an empty key or the reserved key __name__ were ignored", b.badKeys))
-	}
-	if b.otherSignals > 0 {
-		st.Warnings = append(st.Warnings, fmt.Sprintf(
-			"%d documents of traces, logs or profiles were skipped", b.otherSignals))
-	}
-	// An empty input is valid, and is rarely what was meant.
-	if b.points == 0 {
-		st.Warnings = append(st.Warnings, "the input contains no metric data points")
-	}
 	return st
 }
 
-// keySeparator cannot occur in a name or value: both are valid UTF-8.
-var keySeparator = []byte{0xff}
+// repeats says that a count is of entries, which every export of the same
+// metrics repeats.
+const repeats = " (counted in every export that carries them)"
 
-// seriesKey hashes the identity of a series: its metric name and labels.
-func seriesKey(d *xxhash.Digest, s source.Series) uint64 {
-	d.Reset()
-	_, _ = d.WriteString(s.Metric)
-	for _, l := range s.Labels {
-		_, _ = d.Write(keySeparator)
-		_, _ = d.WriteString(l.Name)
-		_, _ = d.Write(keySeparator)
-		_, _ = d.WriteString(l.Value)
+func (b *builder) warnings() []string {
+	var out []string
+	if b.unnamed > 0 {
+		out = append(out, count(b.unnamed, "metric without a name was", "metrics without a name were")+" skipped"+repeats)
 	}
-	return d.Sum64()
+	if b.badNames > 0 {
+		out = append(out, count(b.badNames, "metric", "metrics")+" with a name that is not valid UTF-8 "+
+			verb(b.badNames, "was", "were")+" skipped"+repeats)
+	}
+	if b.kindless > 0 {
+		out = append(out, count(b.kindless, "metric", "metrics")+" with none of the data kinds gauge, sum, histogram, "+
+			"exponentialHistogram and summary "+verb(b.kindless, "was", "were")+" skipped"+repeats+
+			", for example "+quote(b.kindlessExample))
+	}
+	if b.badSeries > 0 {
+		out = append(out, fmt.Sprintf("attributes with an empty key, the reserved key __name__ or a key that is "+
+			"not valid UTF-8 were left out of %d series", b.badSeries))
+	}
+	if b.unknownSeries > 0 {
+		out = append(out, fmt.Sprintf("attributes whose value has no known kind were left out of %d series, "+
+			"for example attribute %s", b.unknownSeries, quote(b.unknownExample)))
+	}
+	if n := uint64(len(b.conflicts)); n > 0 {
+		out = append(out, count(n, "metric was", "metrics were")+" sent with two different types and "+
+			verb(n, "keeps the one it was", "keep the one they were")+" first seen with, for example "+quote(b.conflict))
+	}
+	if b.otherSignals > 0 {
+		out = append(out, count(b.otherSignals, "document", "documents")+" of traces, logs or profiles "+
+			verb(b.otherSignals, "was", "were")+" skipped")
+	}
+	if b.unknownDocs > 0 {
+		out = append(out, count(b.unknownDocs, "document", "documents")+" without resourceMetrics, resourceSpans, "+
+			"resourceLogs or resourceProfiles "+verb(b.unknownDocs, "was", "were")+" ignored")
+	}
+	// An empty input is valid, and is rarely what was meant.
+	if b.points == 0 {
+		out = append(out, "the input contains no metric data points")
+	}
+	return out
+}
+
+func count(n uint64, one, many string) string {
+	return strconv.FormatUint(n, 10) + " " + verb(n, one, many)
+}
+
+func verb(n uint64, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }
 
 // quote bounds and escapes a name from the input for an error message.

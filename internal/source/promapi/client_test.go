@@ -168,7 +168,7 @@ func TestGetJSON_Errors(t *testing.T) {
 			s := newTestSource(t, f.URL, nil)
 
 			_, err := getJSON[buildInfo](context.Background(), s.client,
-				s.client.endpoint(nil, "api", "v1", "status", "buildinfo"))
+				s.client.endpoint(nil, "api", "v1", "status", "buildinfo"), bodyLimit(0))
 
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v; want it to contain %q", err, tt.want)

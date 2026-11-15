@@ -25,7 +25,8 @@ type MetricStats struct {
 	// Observed is the number of series delivered through Analyzer.Series.
 	Observed uint64
 	// Complete is false when the backend truncated the stream, so label
-	// statistics describe a subset.
+	// statistics describe a subset of the series, or when a summary left out
+	// some of the metric's labels.
 	Complete bool
 	// Summarized is true when the statistics came from a backend summary.
 	Summarized bool

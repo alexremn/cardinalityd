@@ -59,6 +59,8 @@ func TestUsageErrors(t *testing.T) {
 		{"negative max duration", append(ok[:len(ok):len(ok)], "--max-duration", "-1s"), "--max-duration must not be negative"},
 		{"negative memory limit", append(ok[:len(ok):len(ok)], "--memory-limit", "-1"), "--memory-limit must not be negative"},
 		{"empty metric", append(ok[:len(ok):len(ok)], "--metric", ""), "--metric must not be empty"},
+		{"metric name longer than the analysis accepts", append(ok[:len(ok):len(ok)], "--metric", strings.Repeat("m", 1025)),
+			"--metric is 1025 bytes long, more than the 1024 a metric name may have"},
 		{"top-k zero", append(ok[:len(ok):len(ok)], "--top-k", "0"), "--top-k must be between"},
 		{"top-k huge", append(ok[:len(ok):len(ok)], "--top-k", "1001"), "--top-k must be between"},
 		{"exact-limit zero", append(ok[:len(ok):len(ok)], "--exact-limit", "0"), "--exact-limit must be at least 1"},
@@ -200,6 +202,19 @@ func TestVersionAndHelp(t *testing.T) {
 		if help := run(t, "", nil, command, "--help").stdout; !strings.Contains(help, "--strict") {
 			t.Errorf("%s --help does not mention --strict", command)
 		}
+	}
+}
+
+func TestFixHelp_OffersOnlyItsSources(t *testing.T) {
+	help := run(t, "", nil, "fix", "--help").stdout
+
+	// The long text explains why otlp is refused; the flags must not offer it.
+	_, flags, found := strings.Cut(help, "Flags:")
+	if !found || strings.Contains(strings.ToLower(flags), "otlp") {
+		t.Errorf("fix --help flags offer OTLP:\n%s", flags)
+	}
+	if !strings.Contains(flags, "where to read series from: scrape or prom-api") {
+		t.Errorf("fix --help does not name its sources:\n%s", flags)
 	}
 }
 

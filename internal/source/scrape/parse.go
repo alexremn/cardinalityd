@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 
-	"github.com/cespare/xxhash/v2"
 	"github.com/prometheus/common/model"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/model/textparse"
@@ -38,11 +38,11 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 		buf  = make([]source.Label, 0, 16)
 		// seen holds one hash per delivered series. Prometheus keeps a single
 		// sample per series and scrape, so a repeated series is one series.
-		// ponytail: a 64-bit hash collision would drop a distinct series; the
-		// odds are about 1 in a million at five million series. Keep full keys
-		// if that ever matters.
+		// ponytail: an accidental 64-bit collision would drop a distinct
+		// series; the odds are about 1 in a million at five million series.
+		// Keep full keys if that ever matters.
 		seen       = make(map[uint64]struct{})
-		digest     xxhash.Digest
+		hash       = newSeriesHash()
 		duplicates uint64
 		types      = newTypeIndex()
 	)
@@ -85,7 +85,7 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 			return stats, fmt.Errorf("parse exposition: %w", err)
 		}
 		buf = series.Labels
-		key := seriesKey(&digest, series)
+		key := seriesKey(hash, series)
 		if _, dup := seen[key]; dup {
 			duplicates++
 			continue
@@ -99,20 +99,26 @@ func parse(ctx context.Context, body []byte, contentType string, sink source.Sin
 	}
 }
 
-// keySeparator cannot occur in a name or value: both are valid UTF-8.
-var keySeparator = []byte{0xff}
+// newSeriesHash returns the hash of one run's series, seeded at random so
+// that an exposition cannot be prepared to make two series collide.
+func newSeriesHash() *maphash.Hash {
+	var h maphash.Hash
+	h.SetSeed(maphash.MakeSeed())
+	return &h
+}
 
 // seriesKey hashes the identity of a series: its metric name and labels.
-func seriesKey(d *xxhash.Digest, s source.Series) uint64 {
-	d.Reset()
-	_, _ = d.WriteString(s.Metric)
+func seriesKey(h *maphash.Hash, s source.Series) uint64 {
+	h.Reset()
+	_, _ = h.WriteString(s.Metric)
 	for _, l := range s.Labels {
-		_, _ = d.Write(keySeparator)
-		_, _ = d.WriteString(l.Name)
-		_, _ = d.Write(keySeparator)
-		_, _ = d.WriteString(l.Value)
+		// 0xff cannot occur in a name or value: both are valid UTF-8.
+		_ = h.WriteByte(0xff)
+		_, _ = h.WriteString(l.Name)
+		_ = h.WriteByte(0xff)
+		_, _ = h.WriteString(l.Value)
 	}
-	return d.Sum64()
+	return h.Sum64()
 }
 
 // toSeries converts parsed labels into a series in buf, enforcing what

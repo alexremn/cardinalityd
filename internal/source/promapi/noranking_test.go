@@ -123,7 +123,7 @@ func TestStream_NoRankingScanRequests(t *testing.T) {
 		t.Errorf("calls = %q; want %q", got, wantKeys)
 	}
 	names := f.requests()[2]
-	want := "end=" + endUnix + "&limit=10000&partial_response=false&start=" + startUnix
+	want := "end=" + endUnix + "&limit=10001&partial_response=false&start=" + startUnix
 	if names.Method != http.MethodGet || names.EscapedPath != "/prometheus/api/v1/label/__name__/values" || names.Query.Encode() != want {
 		t.Errorf("names request = %s %s?%s; want GET ?%s", names.Method, names.EscapedPath, names.Query.Encode(), want)
 	}
@@ -142,8 +142,8 @@ func TestDiscover_NamesList(t *testing.T) {
 		}
 		return out
 	}
-	firstBy := func(n int) string {
-		return "only the first " + strconv.Itoa(n) + " metric names the backend lists were analysed: the first by name, not the largest"
+	cut := func(n int) string {
+		return "only " + strconv.Itoa(n) + " of the metric names the backend lists were analysed, a subset not chosen by size"
 	}
 	tests := []struct {
 		name    string
@@ -153,10 +153,12 @@ func TestDiscover_NamesList(t *testing.T) {
 		wantN   int
 		want    []string
 	}{
-		{"under the limit", maxNameList - 2, 0, false, maxNameList - 2, nil},
-		{"at the limit", maxNameList + 50, 0, false, maxNameList, []string{firstBy(maxNameList)}},
-		{"a server ignoring the limit", maxNameList + 50, 0, true, maxNameList, []string{firstBy(maxNameList)}},
-		{"clamped and cut", 50, 20, false, 20, []string{firstBy(20)}},
+		{"one under the cap", maxNameList - 1, 0, false, maxNameList - 1, nil},
+		{"exactly the cap is whole", maxNameList, 0, false, maxNameList, nil},
+		{"one over the cap", maxNameList + 1, 0, false, maxNameList, []string{cut(maxNameList)}},
+		{"far over the cap", maxNameList + 50, 0, false, maxNameList, []string{cut(maxNameList)}},
+		{"a server ignoring the limit", maxNameList + 50, 0, true, maxNameList, []string{cut(maxNameList)}},
+		{"clamped and cut", 50, 20, false, 20, []string{cut(20)}},
 		{"clamped without a cut", 15, 20, false, 15, nil},
 	}
 	for _, tt := range tests {
@@ -178,6 +180,22 @@ func TestDiscover_NamesList(t *testing.T) {
 				t.Errorf("targets start at %+v; want every name in name order, without a count", p.targets[0])
 			}
 		})
+	}
+}
+
+func TestDiscover_NamesListWarningsAreKept(t *testing.T) {
+	// Arrange
+	b := newCortex(t)
+	b.note = "partial result: store \x1b[31mb\x1b[0m unavailable"
+	f := serve(t, b, nil)
+
+	// Act
+	p, err := newTestSource(t, f.URL+"/prometheus", withTenant("t1")).discover(context.Background(), window{"1", "2"})
+
+	// Assert
+	want := []string{"metric names: partial result: store  [31mb [0m unavailable"}
+	if err != nil || !slices.Equal(p.stats.Warnings, want) {
+		t.Fatalf("discover = %q, %v; want %q", p.stats.Warnings, err, want)
 	}
 }
 

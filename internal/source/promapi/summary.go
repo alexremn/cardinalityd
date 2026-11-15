@@ -36,6 +36,8 @@ func (s *Source) summarise(ctx context.Context, w window, t target) (*source.Met
 		return nil, []string{fmt.Sprintf("the backend lists %d series, but its TSDB status for this metric reports none", t.reported)}, nil
 	}
 	labels, warnings := mergeLabels(&st, topN)
+	// Each warning of mergeLabels is about labels it left out.
+	partial := len(warnings) > 0
 	pairs := pairValues(st.SeriesCountByLabelValuePair, labels, topN)
 	for i := range labels {
 		l := &labels[i]
@@ -51,14 +53,9 @@ func (s *Source) summarise(ctx context.Context, w window, t target) (*source.Met
 		if l.Distinct <= uint64(len(l.Top)) {
 			continue
 		}
-		sample, err := s.sampleValues(ctx, w, sel, l)
-		if err != nil {
-			warnings = append(warnings, fmt.Sprintf("label %q: value sample: %v", clip(l.Name, maxServerText), err))
-			continue
-		}
-		l.Sample = sample
+		warnings = append(warnings, s.sampleValues(ctx, w, sel, l)...)
 	}
-	return &source.MetricSummary{Metric: t.name, Series: *st.TotalSeries, Labels: labels}, warnings, nil
+	return &source.MetricSummary{Metric: t.name, Series: *st.TotalSeries, Labels: labels, Partial: partial}, warnings, nil
 }
 
 // metricStatus sends a TSDB status call scoped to one metric and, when
@@ -68,7 +65,8 @@ func (s *Source) metricStatus(ctx context.Context, sel string, topN int, focusLa
 	if focusLabel != "" {
 		q.Set("focusLabel", focusLabel)
 	}
-	d, err := s.tsdbCall(ctx, q)
+	// Four lists of at most topN entries, and the metric's own.
+	d, err := s.tsdbCall(ctx, q, bodyLimit(4*topN+1))
 	return d.tsdbStatus, err
 }
 
@@ -199,9 +197,12 @@ func completeTop(values []source.ValueCount, l *source.LabelSummary) ([]source.V
 	return top, true
 }
 
-// sampleValues fetches up to SampleSize further values of a label, minus
-// empty values, repeats and values already in Top.
-func (s *Source) sampleValues(ctx context.Context, w window, sel string, l *source.LabelSummary) ([]string, error) {
+// sampleValues sets l.Sample to up to SampleSize further values of the
+// label, minus empty values, repeats and values already in Top. It returns
+// the warnings to record for the metric: a failure, which leaves the label
+// without a sample but does not fail the metric, or what the backend said
+// next to the values.
+func (s *Source) sampleValues(ctx context.Context, w window, sel string, l *source.LabelSummary) []string {
 	q := url.Values{
 		"match[]":          {sel},
 		"start":            {w.start},
@@ -209,12 +210,17 @@ func (s *Source) sampleValues(ctx context.Context, w window, sel string, l *sour
 		"limit":            {strconv.Itoa(s.opts.SampleSize)},
 		"partial_response": {"false"},
 	}
-	values, err := getJSON[[]string](ctx, s.client,
-		s.client.endpoint(q, "api", "v1", "label", pathSegment(l.Name), "values"))
+	prefix := fmt.Sprintf("label %q: value sample: ", clip(l.Name, maxServerText))
+	r, err := getResponse[[]string](ctx, s.client,
+		s.client.endpoint(q, "api", "v1", "label", pathSegment(l.Name), "values"), bodyLimit(s.opts.SampleSize))
 	if err != nil {
-		return nil, err
+		return []string{prefix + err.Error()}
 	}
-	values = values[:min(len(values), s.opts.SampleSize)]
+	var warnings []string
+	for _, warning := range keptWarnings(r.Warnings) {
+		warnings = append(warnings, prefix+warning)
+	}
+	values := r.Data[:min(len(r.Data), s.opts.SampleSize)]
 	skip := make(map[string]bool, len(l.Top)+len(values))
 	for _, vc := range l.Top {
 		skip[vc.Value] = true
@@ -227,5 +233,6 @@ func (s *Source) sampleValues(ctx context.Context, w window, sel string, l *sour
 		skip[v] = true
 		out = append(out, v)
 	}
-	return out, nil
+	l.Sample = out
+	return warnings
 }

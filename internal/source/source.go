@@ -49,17 +49,32 @@ func TypeOf(families map[string]string, metric string) string {
 	if t := declared(families, metric); t != "" {
 		return t
 	}
-	for _, s := range typeSuffixes {
-		family, found := strings.CutSuffix(metric, s.suffix)
-		if !found {
-			continue
-		}
-		if t := declared(families, family); slices.Contains(s.types, t) {
-			return t
-		}
-		return ""
+	family, types, found := derivedFamily(metric)
+	if t := declared(families, family); found && slices.Contains(types, t) {
+		return t
 	}
 	return ""
+}
+
+// TypeFamilies returns the families whose declarations TypeOf reads for
+// metric: the metric's own name, then the family its suffix derives it
+// from, if it has one. The work is linear in the length of the name.
+func TypeFamilies(metric string) []string {
+	if family, _, found := derivedFamily(metric); found {
+		return []string{metric, family}
+	}
+	return []string{metric}
+}
+
+// derivedFamily cuts the first suffix of typeSuffixes that metric ends in
+// and returns what remains and the types that produce the suffix.
+func derivedFamily(metric string) (family string, types []string, found bool) {
+	for _, s := range typeSuffixes {
+		if family, found := strings.CutSuffix(metric, s.suffix); found {
+			return family, s.types, true
+		}
+	}
+	return "", nil, false
 }
 
 // declared returns the family's type if it is one of the Type constants.
@@ -70,6 +85,11 @@ func declared(families map[string]string, family string) string {
 	}
 	return ""
 }
+
+// MaxNameBytes is the longest metric or label name the analysis accepts. A
+// source that is handed a longer one by a backend skips it before spending
+// a request on it.
+const MaxNameBytes = 1024
 
 // Label is one name/value pair of a series.
 type Label struct {
@@ -121,6 +141,10 @@ type MetricSummary struct {
 	Metric string
 	Series uint64
 	Labels []LabelSummary
+	// Partial reports that Labels leaves out labels the metric has: the
+	// backend's list was cut, or it gave one of a label's counts and not
+	// the other. Series is still the metric's whole count.
+	Partial bool
 }
 
 // Sink consumes what a Source produces. A Source never calls a Sink

@@ -73,7 +73,7 @@ func TestStream_MetricTypesFromMetadata(t *testing.T) {
 	if !maps.Equal(stats.MetricTypes, want) || len(stats.Warnings) != 0 {
 		t.Errorf("types = %v, warnings %q; want %v", stats.MetricTypes, stats.Warnings, want)
 	}
-	if query != "limit=10000" {
+	if query != "limit=10000&partial_response=false" {
 		t.Errorf("metadata query = %q", query)
 	}
 	// After discovery, before any per-metric call: never more in flight than
@@ -89,7 +89,7 @@ func TestStream_MetadataFailuresAreSilent(t *testing.T) {
 	oversized := func(w http.ResponseWriter, _ *http.Request, _ *request) {
 		_, _ = io.WriteString(w, `{"status":"success","data":{"prometheus_http_requests_total":[{"type":"counter","help":"`)
 		chunk := strings.Repeat("x", 1<<20)
-		for range smallBodyLimit>>20 + 1 {
+		for range metadataBodyLimit>>20 + 1 {
 			if _, err := io.WriteString(w, chunk); err != nil {
 				return
 			}
@@ -197,7 +197,7 @@ func TestDecodeMetadata_RetainsOnlyTheCandidates(t *testing.T) {
 	body := familiesBody(maxMetadataFamilies-1, map[string]string{"a": "counter", "h": "histogram", "g": "gauge", "z": "gauge"})
 
 	// Act
-	got, err := decodeMetadata(newBoundedReader(strings.NewReader(body), smallBodyLimit, maxValueBytes), keep)
+	got, err := decodeMetadata(newBoundedReader(strings.NewReader(body), metadataBodyLimit, maxValueBytes), keep)
 
 	// Assert
 	want := map[string]string{"a": "counter", "h": "histogram", "g": "gauge"}
@@ -268,7 +268,7 @@ func TestDecodeMetadata(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Act
-			got, err := decodeMetadata(newBoundedReader(strings.NewReader(tt.body), smallBodyLimit, maxValueBytes), keep)
+			got, err := decodeMetadata(newBoundedReader(strings.NewReader(tt.body), metadataBodyLimit, maxValueBytes), keep)
 
 			// Assert
 			if tt.wantErr != "" {
@@ -289,7 +289,7 @@ func TestDecodeMetadata_OneOversizedFamily(t *testing.T) {
 	body := `{"status":"success","data":{"z":[{"help":"` + strings.Repeat("x", 2*maxValueBytes) + `"}],"a":[{"type":"counter"}]}}`
 
 	// Act
-	_, err := decodeMetadata(newBoundedReader(strings.NewReader(body), smallBodyLimit, maxValueBytes), map[string]bool{"a": true})
+	_, err := decodeMetadata(newBoundedReader(strings.NewReader(body), metadataBodyLimit, maxValueBytes), map[string]bool{"a": true})
 
 	// Assert
 	if !errors.Is(err, errTooLarge) {

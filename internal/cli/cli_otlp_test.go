@@ -159,8 +159,8 @@ func cappedInput(n int) string {
 
 func TestOTLP_MemoryLimitCapsTheDistinctSeries(t *testing.T) {
 	// --metric keeps the analysis itself tiny, so only the source's cap on
-	// distinct series can stop the run.
-	capped := int((1 << 20) / otlp.BytesPerSeries)
+	// distinct series can stop the run: half of --memory-limit 1.
+	capped := int((1 << 20) / 2 / otlp.BytesPerSeries)
 	limited := func(limit string) []string {
 		return []string{"analyze", "--source", "otlp", "--target", "-", "--metric", "wanted", "--memory-limit", limit, "--format", "json"}
 	}
@@ -187,13 +187,39 @@ func TestOTLPMaxSeries_FollowsTheMemoryLimit(t *testing.T) {
 		mib  int
 		want uint64
 	}{
-		{512, 512 << 20 / otlp.BytesPerSeries},
-		{1, 1 << 20 / otlp.BytesPerSeries},
+		{512, 256 << 20 / otlp.BytesPerSeries},
+		{1, 1 << 19 / otlp.BytesPerSeries},
 		{0, 0},
 	}
 	for _, tt := range tests {
-		if got := (&options{memoryLimitMiB: tt.mib}).otlpMaxSeries(); got != tt.want {
+		if got := (&options{source: sourceOTLP, memoryLimitMiB: tt.mib}).otlpMaxSeries(); got != tt.want {
 			t.Errorf("--memory-limit %d: cap = %d, want %d", tt.mib, got, tt.want)
+		}
+	}
+}
+
+// TestMemoryLimit_IsSplitForOTLP pins that --memory-limit is the worst case
+// in all: with OTLP the analysis and the source's duplicate-series set
+// share it, half each.
+func TestMemoryLimit_IsSplitForOTLP(t *testing.T) {
+	tests := []struct {
+		source string
+		mib    int
+		want   uint64
+	}{
+		{sourceOTLP, 512, 256 << 20},
+		{sourceOTLP, 0, 0},
+		{sourceScrape, 512, 512 << 20},
+		{sourcePromAPI, 512, 512 << 20},
+	}
+	for _, tt := range tests {
+		o := &options{source: tt.source, memoryLimitMiB: tt.mib}
+		got := o.analysisMemory()
+		if got != tt.want {
+			t.Errorf("--source %s --memory-limit %d: analysis bound = %d, want %d", tt.source, tt.mib, got, tt.want)
+		}
+		if tt.source == sourceOTLP && got+o.otlpMaxSeries()*otlp.BytesPerSeries > uint64(tt.mib)<<20 {
+			t.Errorf("--memory-limit %d: analysis and series set together exceed it", tt.mib)
 		}
 	}
 }

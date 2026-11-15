@@ -386,6 +386,13 @@ func TestAnalyze_ScrapeSelection(t *testing.T) {
 			t.Errorf("stderr %q: with JSON on stdout the warning must also be printed", got.stderr)
 		}
 	})
+	t.Run("a repeated metric that does not exist", func(t *testing.T) {
+		got := run(t, text, nil, append(jsonArgs[:len(jsonArgs):len(jsonArgs)], "--metric", "nope", "--metric", "nope")...)
+
+		if got.code != ExitError || !strings.Contains(got.stderr, `metric "nope" was not found`) || got.stdout != "" {
+			t.Errorf("exit %d, stdout %q, stderr %q: an empty report must not pass for a clean one", got.code, got.stdout, got.stderr)
+		}
+	})
 	t.Run("nothing that was requested exists", func(t *testing.T) {
 		// A histogram is exposed as _bucket, _sum and _count series.
 		got := run(t, text, nil, append(jsonArgs[:len(jsonArgs):len(jsonArgs)], "--metric", "fixture_request_duration_seconds", "--metric", "nope")...)

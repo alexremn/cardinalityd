@@ -166,9 +166,8 @@ func TestFlagsWithoutEffectAreReported(t *testing.T) {
 		{"HTTP flags on a file", []string{"analyze", "--source", "scrape", "--target", path, "--header", "X-A: b", "--timeout", "5s"},
 			[]string{"--header has no effect on a file or stdin target", "--timeout has no effect on a file or stdin target"}},
 		{"series flags on VictoriaMetrics", []string{"analyze", "--source", "prom-api", "--target", vm.URL, "--lookback", "1h", "--max-series-per-metric", "5"},
-			[]string{"--lookback has no effect on VictoriaMetrics", "--max-series-per-metric has no effect on VictoriaMetrics"}},
-		{"limit next to metric", []string{"analyze", "--source", "scrape", "--target", path, "--metric", "fixture_queue_depth", "--limit", "3"},
-			[]string{"--limit has no effect together with --metric"}},
+			[]string{"--max-series-per-metric has no effect on VictoriaMetrics",
+				"--lookback sets only the window of the label value samples on VictoriaMetrics"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -200,7 +199,7 @@ func TestFlagsWithoutEffectOnServerSideSummaries(t *testing.T) {
 		{"Mimir's cardinality API", promapi.BackendMimir, summarised, []string{
 			"--max-series-per-metric has no effect on metrics the backend summarised server-side " +
 				"(Grafana Mimir's cardinality API counts the series active in its ingesters, without a time window)",
-			"--lookback has no effect on metrics the backend summarised server-side " +
+			"--lookback sets only the window of the label value samples on metrics the backend summarised server-side " +
 				"(Grafana Mimir's cardinality API counts the series active in its ingesters, without a time window)",
 		}},
 		{"Mimir without it streams series", promapi.BackendMimir, streamed, nil},
@@ -367,6 +366,11 @@ func TestDisplayTarget(t *testing.T) {
 	}
 }
 
+// headers is HTTP settings carrying one extra header.
+func headers(name, value string) config.HTTP {
+	return config.HTTP{Headers: []config.Header{{Name: name, Value: value}}}
+}
+
 func TestPlaintextCredentialWarning(t *testing.T) {
 	token := config.HTTP{BearerToken: "t"}
 	basic := config.HTTP{BasicUser: "u", BasicPassword: "p"}
@@ -385,6 +389,11 @@ func TestPlaintextCredentialWarning(t *testing.T) {
 		{"IPv6 loopback", "http://[::1]:9090", basic, false},
 		{"file", "metrics.prom", token, false},
 		{"stdin", "-", token, false},
+		{"Authorization header over http", "http://prometheus.example", headers("Authorization", "Bearer x"), true},
+		{"Proxy-Authorization header over http", "http://prometheus.example", headers("proxy-authorization", "Basic x"), true},
+		{"Cookie header over http", "http://prometheus.example", headers("COOKIE", "s=1"), true},
+		{"Authorization header over https", "https://prometheus.example", headers("Authorization", "Bearer x"), false},
+		{"a tenant header is no credential", "http://mimir.example/prometheus", headers("X-Scope-OrgID", "team-a"), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -394,5 +403,35 @@ func TestPlaintextCredentialWarning(t *testing.T) {
 				t.Errorf("warning = %q, want one: %v", got, tt.warn)
 			}
 		})
+	}
+}
+
+// TestFix_TakesOnlyFlagsThatChangeItsOutput pins that fix does not offer
+// the cost and ownership flags, which change nothing it prints, and that a
+// config file shared with analyze and top may still carry them.
+func TestFix_TakesOnlyFlagsThatChangeItsOutput(t *testing.T) {
+	text, _ := fixture(t, 30)
+	_, flags, _ := strings.Cut(run(t, "", nil, "fix", "--help").stdout, "Flags:")
+	for _, flag := range []string{"--pricing", "--prices", "--teams", "--format", "--limit", "--metric"} {
+		if strings.Contains(flags, flag) {
+			t.Errorf("fix --help offers %s", flag)
+		}
+	}
+	args := []string{"fix", "fixture_path_requests_total", "--source", "scrape", "--target", "-"}
+
+	if got := run(t, text, nil, append(args, "--pricing", "datadog")...); got.code != ExitUsage || !strings.Contains(got.stderr, "unknown flag: --pricing") {
+		t.Errorf("fix --pricing: exit %d, stderr %q; want a usage error", got.code, got.stderr)
+	}
+
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "shared.yaml")
+	writeFile(t, shared, "pricing: datadog\nprices: none.yaml\nteams: none.yaml\nlimit: 3\nformat: json\nmetric: [a]\nmin-confidence: 0.6\n")
+	if got := run(t, text, nil, append(args, "--config", shared)...); got.code != ExitOK || !strings.Contains(got.stdout, "metric_relabel_configs:") {
+		t.Errorf("fix with a shared config file: exit %d, stderr %q", got.code, got.stderr)
+	}
+	typo := filepath.Join(dir, "typo.yaml")
+	writeFile(t, typo, "pricng: datadog\n")
+	if got := run(t, text, nil, append(args, "--config", typo)...); got.code != ExitUsage || !strings.Contains(got.stderr, `unknown key "pricng"`) {
+		t.Errorf("fix with a misspelt key: exit %d, stderr %q; want a usage error", got.code, got.stderr)
 	}
 }

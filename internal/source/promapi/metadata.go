@@ -44,13 +44,15 @@ var errMetadataSubset = errors.New("the metadata response may list only some fam
 // per-metric lookups with metric=<family> inside the workers would cover
 // them at one request per metric.
 func (s *Source) metricTypes(ctx context.Context, targets []target) map[string]string {
-	query := url.Values{"limit": {strconv.Itoa(maxMetadataFamilies)}}
+	// Thanos Query answers with the families of the stores that answered
+	// unless told not to accept a partial response.
+	query := url.Values{"limit": {strconv.Itoa(maxMetadataFamilies)}, "partial_response": {"false"}}
 	resp, err := s.client.do(ctx, http.MethodGet, s.client.endpoint(query, "api", "v1", "metadata"), nil)
 	if err != nil {
 		return nil
 	}
 	defer func() { _ = resp.Body.Close() }()
-	families, err := decodeMetadata(newBoundedReader(resp.Body, smallBodyLimit, maxValueBytes), candidateFamilies(targets))
+	families, err := decodeMetadata(newBoundedReader(resp.Body, metadataBodyLimit, maxValueBytes), candidateFamilies(targets))
 	if err != nil {
 		return nil
 	}
@@ -67,25 +69,12 @@ func (s *Source) metricTypes(ctx context.Context, targets []target) map[string]s
 }
 
 // candidateFamilies lists the families whose type can decide a target's:
-// its own name, and the family source.TypeOf derives it from by a suffix.
+// those source.TypeOf reads for it.
 func candidateFamilies(targets []target) map[string]bool {
 	out := make(map[string]bool, 2*len(targets))
-	probe := map[string]string{}
 	for _, t := range targets {
-		out[t.name] = true
-		for i := range len(t.name) {
-			if t.name[i] != '_' {
-				continue
-			}
-			family := t.name[:i]
-			for _, typ := range metricTypeNames {
-				clear(probe)
-				probe[family] = typ
-				if source.TypeOf(probe, t.name) == typ {
-					out[family] = true
-					break
-				}
-			}
+		for _, family := range source.TypeFamilies(t.name) {
+			out[family] = true
 		}
 	}
 	return out

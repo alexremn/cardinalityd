@@ -40,7 +40,7 @@ func (a *Analyzer) Summary(m source.MetricSummary) error {
 	st := MetricStats{
 		Name:       strings.Clone(m.Metric),
 		Series:     m.Series,
-		Complete:   true,
+		Complete:   !m.Partial,
 		Summarized: true,
 		Labels:     make([]LabelStats, 0, len(m.Labels)),
 	}

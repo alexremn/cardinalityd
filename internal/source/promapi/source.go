@@ -157,8 +157,11 @@ func dedupe(metrics []string) ([]string, error) {
 	seen := make(map[string]bool, len(metrics))
 	out := make([]string, 0, len(metrics))
 	for i, m := range metrics {
-		if m == "" {
+		switch {
+		case m == "":
 			return nil, fmt.Errorf("promapi: metric %d is empty", i)
+		case len(m) > source.MaxNameBytes:
+			return nil, fmt.Errorf("promapi: metric %d is %d bytes long, more than the %d allowed", i, len(m), source.MaxNameBytes)
 		}
 		if !seen[m] {
 			seen[m] = true

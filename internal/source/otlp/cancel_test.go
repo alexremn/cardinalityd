@@ -77,8 +77,10 @@ func TestStream_CancelBetweenDocuments(t *testing.T) {
 }
 
 func TestStream_ChecksTheContextWithinADocument(t *testing.T) {
-	points := make([]string, 0, 3*ctxCheckEvery)
-	for i := range 3 * ctxCheckEvery {
+	// Every data point is work, so the context is checked at the latest
+	// after workPerCheck of them.
+	points := make([]string, 0, 3*workPerCheck)
+	for i := range 3 * workPerCheck {
 		points = append(points, point(attr("id", str(strconv.Itoa(i)))))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -90,8 +92,8 @@ func TestStream_ChecksTheContextWithinADocument(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	if len(rec.series) > ctxCheckEvery {
-		t.Errorf("%d series delivered after cancellation, want at most %d", len(rec.series), ctxCheckEvery)
+	if len(rec.series) > workPerCheck {
+		t.Errorf("%d series delivered after cancellation, want at most %d", len(rec.series), workPerCheck)
 	}
 }
 

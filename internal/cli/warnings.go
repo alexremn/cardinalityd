@@ -18,9 +18,8 @@ import (
 // nothing is reported, so a run never looks more bounded or more
 // authenticated than it was.
 var (
-	apiOnlyFlags    = []string{"concurrency", "max-series-per-metric", "lookback"}
-	seriesOnlyFlags = []string{"max-series-per-metric", "lookback"}
-	httpOnlyFlags   = []string{
+	apiOnlyFlags  = []string{"concurrency", "max-series-per-metric", "lookback"}
+	httpOnlyFlags = []string{
 		"timeout", "bearer-token-file", "basic-auth-user", "basic-auth-password-file",
 		"header", "tls-ca-file", "tls-insecure-skip-verify",
 	}
@@ -127,15 +126,26 @@ func (o *options) ineffectiveFlags(f runFacts) []string {
 		warn(apiOnlyFlags, "with --source "+sourceOTLP)
 		warn(httpOnlyFlags, "on a file or stdin target")
 	case f.stats.Backend == promapi.BackendVictoriaMetrics:
-		warn(seriesOnlyFlags, "on VictoriaMetrics, which aggregates server-side over the current day")
+		out = append(out, summaryFlags(f, "on VictoriaMetrics, which aggregates server-side over the current day")...)
 	case summarized(f.snapshot):
 		// Whether a backend summarises depends on how it is configured, not
 		// only on which backend it is: Mimir does only with its cardinality API.
-		warn(seriesOnlyFlags, "on metrics the backend summarised server-side "+
-			"(Grafana Mimir's cardinality API counts the series active in its ingesters, without a time window)")
+		out = append(out, summaryFlags(f, "on metrics the backend summarised server-side "+
+			"(Grafana Mimir's cardinality API counts the series active in its ingesters, without a time window)")...)
 	}
-	if len(o.metrics) > 0 {
-		warn([]string{flagLimit}, "together with --metric")
+	return out
+}
+
+// summaryFlags says what the series-only flags still do where the backend
+// summarises server-side: the series cap nothing, and the lookback only
+// the window of the label value samples.
+func summaryFlags(f runFacts, where string) []string {
+	var out []string
+	if f.explicit["max-series-per-metric"] {
+		out = append(out, "--max-series-per-metric has no effect "+where)
+	}
+	if f.explicit["lookback"] {
+		out = append(out, "--lookback sets only the window of the label value samples "+where)
 	}
 	return out
 }

@@ -95,7 +95,7 @@
         "type": {"enum": ["counter", "gauge", "histogram", "gaugehistogram", "summary", "info", "stateset"], "description": "The metric's type in OpenMetrics terms, as declared to the source. Absent when the source does not know it."},
         "series": {"$ref": "#/$defs/count"},
         "share": {"$ref": "#/$defs/ratio", "description": "Part of summary.total_series."},
-        "complete": {"type": "boolean", "description": "False when the metric's series were cut at the per-metric limit or could not be fetched. The label statistics then describe the subset that was received, which may be empty, and series is the count the backend lists for the metric."},
+        "complete": {"type": "boolean", "description": "False when only part of the metric was analysed. Either its series were cut, at the per-metric limit or by the backend, or could not all be fetched: the label statistics then describe the series received, which may be none, and series is the larger of the count the backend listed for the metric and the series received (the series received when the backend listed none, as for a named metric outside its ranking, on a backend that cannot rank, or in a scan of every listed name). Or a backend's server-side summary left out some of the metric's labels: series is then the backend's count."},
         "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost"},
         "labels": {
           "type": "array",

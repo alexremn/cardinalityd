@@ -22,6 +22,9 @@ const (
 	// request of the cardinality API may carry by default (per-tenant
 	// label_values_max_cardinality_label_names_per_request).
 	maxLabelNamesPerRequest = 100
+	// maxValuesPerRequest bounds the top values one label values request
+	// asks for in all, and so the size of its answer.
+	maxValuesPerRequest = 10000
 	// mimirDisabled explains a tenant without the cardinality API.
 	mimirDisabled = "Grafana Mimir ranks metrics by size only with its cardinality API, " +
 		"which the per-tenant limit cardinality_analysis_enabled turns on"
@@ -63,6 +66,12 @@ func mimirLimit(o *Options) int {
 	}
 }
 
+// mimirLabelsPerRequest is how many label names one label values request
+// carries when it asks for topN values of each.
+func mimirLabelsPerRequest(topN int) int {
+	return min(maxLabelNamesPerRequest, max(1, maxValuesPerRequest/max(topN, 1)))
+}
+
 // mimirTopN is the list length asked for per metric: as on VictoriaMetrics,
 // but within what the cardinality API accepts.
 func mimirTopN(topK int) int { return min(max(topK, minSummaryTopN), maxMimirLimit) }
@@ -95,7 +104,9 @@ func (s *Source) discoverMimir(ctx context.Context, w window, version string) (p
 	for i, v := range names.Cardinality {
 		counts[i] = nameCount{Name: v.LabelValue, Value: v.SeriesCount}
 	}
-	return plan{stats: stats, targets: selectTargets(&s.opts, counts, limit), summarise: s.summariseMimir}, nil
+	targets, tooLong := selectTargets(&s.opts, counts, limit)
+	selectionWarnings(&stats, targets, tooLong)
+	return plan{stats: stats, targets: targets, summarise: s.summariseMimir}, nil
 }
 
 // summariseMimir builds a metric's summary from the cardinality API: its
@@ -109,6 +120,8 @@ func (s *Source) summariseMimir(ctx context.Context, w window, t target) (*sourc
 	if err != nil {
 		return nil, nil, err
 	}
+	// Its only warning is about labels beyond the list.
+	partial := len(warnings) > 0
 	_, byName, err := s.cardinalityValues(ctx, sel, append([]string{"__name__"}, labels...), topN)
 	if err != nil {
 		return nil, warnings, err
@@ -128,18 +141,16 @@ func (s *Source) summariseMimir(ctx context.Context, w window, t target) (*sourc
 			// The API silently leaves out a label it does not find.
 			warnings = append(warnings, fmt.Sprintf(
 				"label %q is missing from one of the backend's label lists; it was not analysed", clip(name, maxServerText)))
+			partial = true
 			continue
 		}
 		l := source.LabelSummary{Name: name, Series: lv.SeriesCount, Distinct: lv.LabelValuesCount, Top: cardinalityTop(lv.Cardinality, topN)}
 		if l.Distinct > uint64(len(l.Top)) {
-			sample, err := s.sampleValues(ctx, w, sel, &l)
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("label %q: value sample: %v", clip(name, maxServerText), err))
-			}
-			l.Sample = sample
+			warnings = append(warnings, s.sampleValues(ctx, w, sel, &l)...)
 		}
 		sum.Labels = append(sum.Labels, l)
 	}
+	sum.Partial = partial
 	return sum, warnings, nil
 }
 
@@ -149,7 +160,8 @@ func (s *Source) summariseMimir(ctx context.Context, w window, t target) (*sourc
 func (s *Source) cardinalityLabelNames(ctx context.Context, sel string, topN int) (names, warnings []string, err error) {
 	limit := min(topN+1, maxMimirLimit)
 	q := url.Values{"selector": {sel}, "limit": {strconv.Itoa(limit)}, "count_method": {"active"}}
-	resp, err := getObject[cardinalityNames](ctx, s.client, s.client.endpoint(q, "api", "v1", "cardinality", "label_names"))
+	resp, err := getObject[cardinalityNames](ctx, s.client,
+		s.client.endpoint(q, "api", "v1", "cardinality", "label_names"), bodyLimit(limit))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -173,8 +185,8 @@ func (s *Source) cardinalityLabelNames(ctx context.Context, sel string, topN int
 }
 
 // cardinalityValues asks for the value counts of the named labels, at most
-// maxLabelNamesPerRequest names per request, scoped to sel unless it is
-// empty. It returns the tenant's series total and, per requested label the
+// mimirLabelsPerRequest(limit) names per request, scoped to sel unless it
+// is empty. It returns the tenant's series total and, per requested label the
 // backend answered for, its first entry.
 func (s *Source) cardinalityValues(ctx context.Context, sel string, names []string, limit int) (
 	total uint64, byName map[string]cardinalityLabel, err error,
@@ -184,12 +196,14 @@ func (s *Source) cardinalityValues(ctx context.Context, sel string, names []stri
 	for _, n := range names {
 		requested[n] = true
 	}
-	for chunk := range slices.Chunk(names, maxLabelNamesPerRequest) {
+	for chunk := range slices.Chunk(names, mimirLabelsPerRequest(limit)) {
 		q := url.Values{"label_names[]": chunk, "limit": {strconv.Itoa(limit)}, "count_method": {"active"}}
 		if sel != "" {
 			q.Set("selector", sel)
 		}
-		resp, err := getObject[cardinalityValues](ctx, s.client, s.client.endpoint(q, "api", "v1", "cardinality", "label_values"))
+		// Each label: its own entry and at most limit values.
+		resp, err := getObject[cardinalityValues](ctx, s.client,
+			s.client.endpoint(q, "api", "v1", "cardinality", "label_values"), bodyLimit(len(chunk)*(limit+1)))
 		if err != nil {
 			return 0, nil, err
 		}

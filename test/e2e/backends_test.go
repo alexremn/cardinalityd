@@ -110,7 +110,8 @@ func TestMimirSeriesFlags(t *testing.T) {
 		r := analyze(t, withTenant(tt.tenant, "--source", "prom-api", "--target", env(t, "E2E_MIMIR_URL"),
 			"--metric", "fixture_queue_depth", "--lookback", "1h")...)
 
-		warned := strings.Contains(strings.Join(r.Warnings, "\n"), "--lookback has no effect on metrics the backend summarised")
+		warned := strings.Contains(strings.Join(r.Warnings, "\n"),
+			"--lookback sets only the window of the label value samples on metrics the backend summarised")
 		if warned != tt.warned {
 			t.Errorf("%s: warnings = %q, want the --lookback warning: %v", tt.tenant, r.Warnings, tt.warned)
 		}
@@ -159,5 +160,17 @@ func TestMissingTenant(t *testing.T) {
 		if code != cli.ExitError || !strings.Contains(stderr, `--header "X-Scope-OrgID: <tenant>"`) {
 			t.Errorf("%s: exit %d, stderr %q", target, code, stderr)
 		}
+	}
+}
+
+// TestEmptyRanking runs against a Thanos Query whose only store never
+// answers: it lists no metrics, as a real one does until it has found its
+// stores, and the report must say so rather than pass for a clean one.
+func TestEmptyRanking(t *testing.T) {
+	stdout, stderr, code := execute(t, "analyze", "--source", "prom-api", "--target", env(t, "E2E_THANOS_EMPTY_URL"),
+		"--format", "json", "--strict")
+
+	if code != cli.ExitIncomplete || !strings.Contains(stdout, `"the backend lists no metrics"`) || !strings.Contains(stdout, `"metrics": []`) {
+		t.Errorf("exit %d, stdout %s, stderr %q; want the empty ranking reported", code, stdout, stderr)
 	}
 }
