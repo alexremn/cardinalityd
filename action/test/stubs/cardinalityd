@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Stub of cardinalityd check. Logs each call to $STUB_LOG, prints a fixed
+# result for the requested --format, one stderr line naming the format, and
+# exits with $STUB_EXIT_<format>, or $STUB_EXIT, or 0.
+
+set -euo pipefail
+
+printf '%q ' "$@" >>"$STUB_LOG"
+echo >>"$STUB_LOG"
+
+format=
+for arg in "$@"; do
+  case "$arg" in
+    --format=*) format="${arg#--format=}" ;;
+  esac
+done
+
+case "$format" in
+  github) echo "::error::stub annotation" ;;
+  markdown) printf '## Budget check: stub verdict\n\nstub body\n' ;;
+  json) echo '{"stub": true}' ;;
+esac
+
+echo "stderr of the $format run" >&2
+
+exit_var="STUB_EXIT_$format"
+exit "${!exit_var:-${STUB_EXIT:-0}}"

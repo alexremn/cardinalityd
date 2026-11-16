@@ -1,0 +1,14 @@
+# The budget of the demo fixture. `make gate` and the budget-gate job in CI
+# check two captures of the fixture against it: an unchanged head passes, and
+# a head that gained one unbounded label per heuristic fails with exit code 4.
+version: 1
+
+defaults:
+  # Sized above the largest fixture make e2e serves (E2E_SCALE up to 20,000
+  # series per exploding metric), so that an unchanged capture passes at any
+  # documented scale; what fails a pull request here is what it adds.
+  max_series: 25000
+  max_label_values: 25000
+  findings: deny       # with a baseline, only findings the baseline does not have
+  new_metrics: deny
+  new_labels: deny

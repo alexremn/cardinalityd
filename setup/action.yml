@@ -1,0 +1,39 @@
+name: cardinalityd setup
+description: Install a released cardinalityd binary, verified against the release's checksums, and put it on PATH.
+
+# Inputs and contexts reach the script only through env:, never as an
+# expression inside run: (action/test/action_yml_test.sh enforces this).
+inputs:
+  version:
+    description: Release to install, such as v0.2.0. The default is the ref the action is used at, so set it when that is a branch or a commit.
+    required: false
+    default: ${{ github.action_ref }}
+  token:
+    description: Token for the release download.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  path:
+    description: Absolute path of the installed binary.
+    value: ${{ steps.install.outputs.path }}
+  version:
+    description: The installed release.
+    value: ${{ steps.install.outputs.version }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install cardinalityd
+      id: install
+      shell: bash
+      env:
+        CARDINALITYD_VERSION: ${{ inputs.version }}
+        # github.action_repository is empty for a local action (uses: ./setup).
+        CARDINALITYD_REPOSITORY: ${{ github.action_repository || github.repository }}
+        CARDINALITYD_ADD_TO_PATH: 'true'
+        # The host that receives the token: from the github context, which no
+        # step of the job can change, unlike its GITHUB_* environment.
+        CARDINALITYD_SERVER_URL: ${{ github.server_url }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'

@@ -1,0 +1,80 @@
+# Pull-request gate: fails a pull request whose code breaks the cardinality
+# budget. The job measures the base commit and the pull request the same way,
+# then checks the pull request's report against the budget, relative to the
+# base's report.
+#
+# Copy to .github/workflows/ and adapt the lines marked ADAPT.
+#
+# This runs the pull request's code. Keep the pull_request trigger: with
+# pull_request_target the code of a fork would run with a write token. The
+# gate catches mistakes, not a hostile author: code that runs in this job
+# could also write the reports or replace the binary.
+name: cardinality budget
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  # pull-requests: write   # only with comment: 'true' below
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  budget:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the base commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      # The default ref of pull_request: the pull request merged into its
+      # base, whose first parent is the base commit above. The two reports
+      # then differ by this pull request's change only.
+      - name: Check out the pull request
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+
+      # Puts cardinalityd on PATH. When pinning this action and the one below
+      # by commit SHA, also set "with: version: v0.2.0" on both.
+      - uses: alexremn/cardinalityd/setup@v0.2.0
+
+      - name: Capture the base and head reports
+        env:
+          METRICS_URL: http://localhost:8080/metrics # ADAPT: where the service serves its metrics
+        run: |
+          for side in base head; do
+            pushd "$side" >/dev/null
+            ./start-service & # ADAPT: placeholder, start the service in the background
+            service=$!
+            ./exercise-service # ADAPT: placeholder, wait until it is up, then run the traffic or tests that emit metrics
+            cardinalityd analyze --source scrape --target "$METRICS_URL" --format json >"$GITHUB_WORKSPACE/$side.json"
+            kill "$service"
+            wait "$service" || true
+            popd >/dev/null
+          done
+
+      # The budget of the pull request itself, so that a change to the
+      # budget is reviewed with the code (consider CODEOWNERS for the file).
+      - name: Check the budget
+        uses: alexremn/cardinalityd@v0.2.0
+        with:
+          budget: head/cardinality-budget.yaml # ADAPT: path of the budget file
+          report: head.json
+          baseline: base.json
+          # comment: 'true'   # also needs pull-requests: write above
+
+      # The same check without the Action, as three shell lines:
+      # - name: Check the budget
+      #   run: |
+      #     args=(--budget head/cardinality-budget.yaml --report head.json --baseline base.json)
+      #     cardinalityd check "${args[@]}" --format markdown >>"$GITHUB_STEP_SUMMARY" || true
+      #     cardinalityd check "${args[@]}" --format github

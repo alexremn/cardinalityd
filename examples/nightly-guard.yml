@@ -1,0 +1,47 @@
+# Nightly guard: fails when production cardinality leaves its budget. The
+# job reads the series from a Prometheus-compatible backend and checks them
+# against the size caps of the budget, without a baseline.
+#
+# Copy to .github/workflows/ and adapt the lines marked ADAPT. The backend's
+# URL and token come from repository secrets.
+name: cardinality guard
+
+on:
+  schedule:
+    - cron: "17 4 * * *" # ADAPT: every day at 04:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Puts cardinalityd on PATH. When pinning this action and the one below
+      # by commit SHA, also set "with: version: v0.2.0" on both.
+      - uses: alexremn/cardinalityd/setup@v0.2.0
+
+      # The token is read from the environment, never passed on the command
+      # line, where other processes could read it.
+      - name: Capture production cardinality
+        env:
+          BACKEND_URL: ${{ secrets.CARDINALITY_BACKEND_URL }} # ADAPT: secret names
+          CARDINALITYD_BEARER_TOKEN: ${{ secrets.CARDINALITY_BACKEND_TOKEN }}
+        run: cardinalityd analyze --source prom-api --target "$BACKEND_URL" --format json >production.json
+
+      - name: Check the budget
+        uses: alexremn/cardinalityd@v0.2.0
+        with:
+          budget: cardinality-budget.yaml # ADAPT: path of the budget file
+          report: production.json
+          no-baseline: 'true'

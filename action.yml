@@ -1,0 +1,97 @@
+name: cardinalityd budget check
+description: Check a cardinalityd report against a cardinality budget and fail the job when it is violated.
+
+# Inputs and contexts reach the scripts only through env:, never as an
+# expression inside run:, where they would become part of the script text
+# (action/test/action_yml_test.sh enforces this).
+inputs:
+  budget:
+    description: Path of the budget file.
+    required: true
+  report:
+    description: Path of the report to check (a regular file; "-" is not supported).
+    required: true
+  baseline:
+    description: Path of the baseline report, for the rules relative to a baseline.
+    required: false
+    default: ''
+  no-baseline:
+    description: "'true' passes --no-baseline: the budget is judged without a baseline."
+    required: false
+    default: 'false'
+  strict:
+    description: "'true' passes --strict: exit code 3 when the result is a pass but the data was incomplete or the check had warnings."
+    required: false
+    default: 'false'
+  comment:
+    description: "'true' posts the result as a pull-request comment and updates it on later runs. Needs pull-requests: write."
+    required: false
+    default: 'false'
+  version:
+    description: Release to install, such as v0.2.0. The default is the ref the action is used at, so set it when that is a branch or a commit.
+    required: false
+    default: ${{ github.action_ref }}
+  binary:
+    description: Path of an existing cardinalityd binary; skips the download.
+    required: false
+    default: ''
+  token:
+    description: Token for the release download and the comment.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  exit-code:
+    description: Exit code of cardinalityd check (0 within budget, 3 incomplete with strict, 4 violated).
+    value: ${{ steps.check.outputs.exit-code }}
+  result-json:
+    description: Path of the JSON result.
+    value: ${{ steps.check.outputs.result-json }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install cardinalityd
+      id: install
+      if: inputs.binary == ''
+      shell: bash
+      env:
+        CARDINALITYD_VERSION: ${{ inputs.version }}
+        # github.action_repository is empty for a local action (uses: ./).
+        CARDINALITYD_REPOSITORY: ${{ github.action_repository || github.repository }}
+        CARDINALITYD_ADD_TO_PATH: 'false'
+        # The host that receives the token: from the github context, which no
+        # step of the job can change, unlike its GITHUB_* environment.
+        CARDINALITYD_SERVER_URL: ${{ github.server_url }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: '"$GITHUB_ACTION_PATH/action/install.sh"'
+
+    # Passes on the verdicts 0, 3 and 4 so that the comment is still posted.
+    - name: Check the budget
+      id: check
+      shell: bash
+      env:
+        CARDINALITYD_BIN: ${{ inputs.binary || steps.install.outputs.path }}
+        CHECK_BUDGET: ${{ inputs.budget }}
+        CHECK_REPORT: ${{ inputs.report }}
+        CHECK_BASELINE: ${{ inputs.baseline }}
+        CHECK_NO_BASELINE: ${{ inputs.no-baseline }}
+        CHECK_STRICT: ${{ inputs.strict }}
+        CHECK_COMMENT: ${{ inputs.comment }}
+      run: '"$GITHUB_ACTION_PATH/action/check.sh"'
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true'
+      shell: bash
+      env:
+        CARDINALITYD_SERVER_URL: ${{ github.server_url }}
+        GH_TOKEN: ${{ inputs.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        MARKDOWN_FILE: ${{ steps.check.outputs.markdown }}
+      run: '"$GITHUB_ACTION_PATH/action/comment.sh"'
+
+    - name: Verdict
+      shell: bash
+      env:
+        EXIT_CODE: ${{ steps.check.outputs.exit-code }}
+      run: exit "$EXIT_CODE"

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Stub of the GitHub CLI. Logs each call to $STUB_LOG and answers from
+# prepared files:
+#   release download  copies the assets in $STUB_RELEASE that match a --pattern
+#   api --paginate    prints $STUB_COMMENT_IDS (what the --jq filter would print)
+#   api -F body=@F    copies F to $STUB_BODY
+# STUB_GH_FAIL_ON=<arg> makes every call that has that argument fail.
+# The host and enterprise token each call saw go to $STUB_LOG.env.
+
+set -euo pipefail
+
+printf '%q ' "$@" >>"$STUB_LOG"
+echo >>"$STUB_LOG"
+printf 'GH_HOST=%s GH_ENTERPRISE_TOKEN=%s\n' "${GH_HOST-unset}" "${GH_ENTERPRISE_TOKEN-unset}" >>"$STUB_LOG.env"
+
+for arg in "$@"; do
+  if [[ -n "${STUB_GH_FAIL_ON:-}" && "$arg" == "$STUB_GH_FAIL_ON" ]]; then
+    echo "HTTP 403: Resource not accessible by integration" >&2
+    exit 1
+  fi
+done
+
+download() {
+  local dir='' patterns=() asset matched=0
+  while (($# > 0)); do
+    case "$1" in
+      --dir) dir="$2" ;;
+      --pattern) patterns+=("$2") ;;
+    esac
+    shift
+  done
+  for asset in "$STUB_RELEASE"/*; do
+    for pattern in "${patterns[@]}"; do
+      # shellcheck disable=SC2053 # a glob, as gh matches it
+      if [[ "$(basename "$asset")" == $pattern ]]; then
+        cp "$asset" "$dir/"
+        matched=1
+      fi
+    done
+  done
+  if ((matched == 0)); then
+    echo "no assets match the file pattern" >&2
+    exit 1
+  fi
+}
+
+api() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --paginate) cat "$STUB_COMMENT_IDS" && return ;;
+      body=@*) cp "${arg#body=@}" "$STUB_BODY" ;;
+    esac
+  done
+  echo '{}'
+}
+
+case "$1" in
+  release) shift 2 && download "$@" ;;
+  api) shift && api "$@" ;;
+  *) echo "stub gh: unexpected call" >&2 && exit 1 ;;
+esac

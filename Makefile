@@ -10,6 +10,10 @@ export GO_IMAGE
 # by tag only: they never touch the released artifacts. The Go build image is
 # digest-pinned in the Dockerfile.
 LINT_IMAGE ?= golangci/golangci-lint:v2.15.0
+# Linters of the Action's shell scripts and of the workflow files, pinned the
+# same way.
+SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.11.0
+ACTIONLINT_IMAGE ?= rhysd/actionlint:1.7.12
 
 # Hashes are cut to a fixed 12 digits: git's default abbreviation grows with
 # the repository, which would change the stamped strings, and so the archives,
@@ -40,6 +44,8 @@ COVER_MIN ?= 80
 ifdef NATIVE
 GO_RUN   :=
 LINT_RUN :=
+SHELLCHECK := shellcheck
+ACTIONLINT := actionlint
 else
 DOCKER := docker run --rm -v "$(CURDIR)":/src -w /src \
 	-v cardinalityd-gomod:/go/pkg/mod \
@@ -47,6 +53,8 @@ DOCKER := docker run --rm -v "$(CURDIR)":/src -w /src \
 	-e GOFLAGS=-buildvcs=false
 GO_RUN   := $(DOCKER) $(GO_IMAGE)
 LINT_RUN := $(DOCKER) -v cardinalityd-lintcache:/root/.cache/golangci-lint $(LINT_IMAGE)
+SHELLCHECK := docker run --rm -v "$(CURDIR)":/src:ro -w /src $(SHELLCHECK_IMAGE)
+ACTIONLINT := docker run --rm -v "$(CURDIR)":/src:ro -w /src $(ACTIONLINT_IMAGE)
 endif
 
 .PHONY: dist image image-check build test cover vet fmt fmt-check lint check tidy fuzz scale e2e demo demo-down clean
@@ -76,7 +84,17 @@ lint:
 	$(LINT_RUN) golangci-lint run $(PKG)
 
 # The gate for every commit.
-check: fmt-check vet lint test
+check: fmt-check vet lint test test-action lint-ci
+
+# The Action's scripts against stub gh and cardinalityd (action/test/stubs);
+# every test file runs, and any failing one fails the target.
+.PHONY: test-action lint-ci
+test-action:
+	$(GO_RUN) bash -c 'rc=0; for t in action/test/*_test.sh; do bash "$$t" || rc=1; done; exit $$rc'
+
+lint-ci:
+	$(SHELLCHECK) action/*.sh action/test/*.sh action/test/stubs/*
+	$(ACTIONLINT) .github/workflows/*.yml examples/*.yml
 
 tidy:
 	$(GO_RUN) go mod tidy
@@ -89,9 +107,12 @@ fuzz:
 			echo "== $$pkg $$fn"; go test -run "^$$" -fuzz "^$$fn$$" -fuzztime $(FUZZTIME) $$pkg; \
 		done; done'
 
-# 5M-series run against an in-process fake API; prints wall time and peak RSS.
+# Every test behind the scale build tag, one package at a time so that they do
+# not disturb each other's measurements: the 5M-series run against an
+# in-process fake API (prints wall time and peak RSS) and the memory bounds of
+# the OTLP and report readers.
 scale:
-	$(GO_RUN) go test -count=1 -tags scale -run TestScale -timeout 15m -v ./internal/cli/
+	$(GO_RUN) go test -count=1 -p 1 -tags scale -run '^TestScale' -timeout 30m -v ./...
 
 # End-to-end against real Prometheus, VictoriaMetrics, Thanos Query, Grafana
 # Mimir and Cortex servers and an OpenTelemetry Collector (docker compose).
@@ -110,6 +131,35 @@ demo-down:
 build-linux:
 	$(GO_RUN) env CGO_ENABLED=0 GOOS=linux \
 		go build -trimpath -ldflags '$(LDFLAGS)' -o bin/cardinalityd-linux ./cmd/cardinalityd
+
+# The pull-request gate on the demo fixture, with the built binary: an
+# unchanged head passes, and a head with one new unbounded label per heuristic
+# fails with exit code 4. CI runs the same reports through the Action.
+GATE_DIR    := bin/gate
+GATE_BUDGET := demo/cardinality-budget.yaml
+# The mutated fixture gains one label per heuristic. The gate must name each
+# of them as new, so that it cannot pass by failing for another reason.
+GATE_NEW_LABELS := 7
+
+.PHONY: gate-reports gate
+gate-reports: build-linux
+	$(GO_RUN) sh -ec 'mkdir -p $(GATE_DIR); \
+		go run ./tools/fixturegen -o $(GATE_DIR)/base.prom; \
+		go run ./tools/fixturegen -o $(GATE_DIR)/head.prom; \
+		go run ./tools/fixturegen -mutate -o $(GATE_DIR)/mutated.prom; \
+		for r in base head mutated; do \
+			./bin/cardinalityd-linux analyze --source scrape --target $(GATE_DIR)/$$r.prom --format json \
+				> $(GATE_DIR)/$$r.json; \
+		done'
+
+gate: gate-reports
+	$(GO_RUN) sh -ec 'check="./bin/cardinalityd-linux check --budget $(GATE_BUDGET) --baseline $(GATE_DIR)/base.json"; \
+		$$check --report $(GATE_DIR)/head.json; \
+		rc=0; $$check --report $(GATE_DIR)/mutated.json --format json > $(GATE_DIR)/mutated.check.json || rc=$$?; \
+		[ $$rc -eq 4 ] || { echo "gate: the mutated head must fail with exit code 4, got $$rc"; exit 1; }; \
+		n=$$(grep -c "\"rule\": \"new_label\"" $(GATE_DIR)/mutated.check.json || true); \
+		[ "$$n" -eq $(GATE_NEW_LABELS) ] || { echo "gate: want $(GATE_NEW_LABELS) new_label violations, got $$n"; exit 1; }; \
+		echo "gate: the unchanged head passed; the mutated head failed with exit code 4 and $$n new_label violations"'
 
 # Release archives + checksums.txt in dist/, byte-for-byte reproducible for a
 # given commit and VERSION (sorted entries, fixed mtime/owner/mode, gzip -n).

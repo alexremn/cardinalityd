@@ -38,6 +38,55 @@ jobs:
       - run: make image VERSION=v0.0.0-ci
       - run: make image-check VERSION=v0.0.0-ci
 
+  # The budget gate on the demo fixture, first with the binary alone (make
+  # gate), then through this repository's own Action: an unchanged head passes
+  # and a head with new unbounded labels fails with exit code 4. The setup
+  # action then downloads and verifies a real release.
+  budget-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make gate
+      - name: An unchanged head passes
+        uses: ./
+        with:
+          binary: bin/cardinalityd-linux
+          budget: demo/cardinality-budget.yaml
+          report: bin/gate/head.json
+          baseline: bin/gate/base.json
+      - name: A head with new unbounded labels fails
+        id: mutated
+        continue-on-error: true
+        uses: ./
+        with:
+          binary: bin/cardinalityd-linux
+          budget: demo/cardinality-budget.yaml
+          report: bin/gate/mutated.json
+          baseline: bin/gate/base.json
+      # Each line is a test of its own: the Action failed, with the exit code
+      # of a violation, and its result names every new label.
+      - name: The failure was a budget violation that names the seven new labels
+        env:
+          OUTCOME: ${{ steps.mutated.outcome }}
+          EXIT_CODE: ${{ steps.mutated.outputs.exit-code }}
+          RESULT_JSON: ${{ steps.mutated.outputs.result-json }}
+        run: |
+          echo "outcome=$OUTCOME exit-code=$EXIT_CODE result=$RESULT_JSON"
+          [ "$OUTCOME" = failure ]
+          [ "$EXIT_CODE" = 4 ]
+          [ "$(jq -r .result "$RESULT_JSON")" = fail ]
+          [ "$(jq '[.violations[] | select(.rule == "new_label")] | length' "$RESULT_JSON")" = 7 ]
+      - name: Install a release
+        uses: ./setup
+        with:
+          version: v0.1.0
+      - name: The installed binary is that release
+        run: cardinalityd --version | grep -F 'cardinalityd v0.1.0 '
+
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
