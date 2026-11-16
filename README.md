@@ -26,7 +26,7 @@ and darwin on amd64 and arm64 as `.tar.gz`, windows/amd64 as `.zip` — with
 `checksums.txt`, then verify and unpack:
 
 ```sh
-VERSION=0.1.0   # the release you downloaded
+VERSION=0.2.0   # the release you downloaded
 sha256sum --ignore-missing -c checksums.txt   # macOS: shasum -a 256 --ignore-missing -c checksums.txt
 tar -xzf cardinalityd_${VERSION}_linux_amd64.tar.gz
 ./cardinalityd --version
@@ -44,7 +44,7 @@ archive of a release for the runner and checks its SHA-256 against
 ### Container image
 
 ```sh
-docker run --rm ghcr.io/alexremn/cardinalityd:0.1.0 --version
+docker run --rm ghcr.io/alexremn/cardinalityd:0.2.0 --version
 ```
 
 The image (linux/amd64, linux/arm64) is distroless: CA certificates, a
@@ -54,13 +54,13 @@ An exposition from stdin:
 
 ```sh
 curl -s http://localhost:9100/metrics | \
-  docker run --rm -i ghcr.io/alexremn/cardinalityd:0.1.0 analyze --source scrape --target -
+  docker run --rm -i ghcr.io/alexremn/cardinalityd:0.2.0 analyze --source scrape --target -
 ```
 
 A token as a read-only file, readable by uid 65532:
 
 ```sh
-docker run --rm -v "$PWD/token:/token:ro" ghcr.io/alexremn/cardinalityd:0.1.0 \
+docker run --rm -v "$PWD/token:/token:ro" ghcr.io/alexremn/cardinalityd:0.2.0 \
   top --source prom-api --target https://prometheus.example --bearer-token-file /token
 ```
 

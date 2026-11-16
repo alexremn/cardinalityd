@@ -2,9 +2,8 @@
 
 Status: **approved by the owner on 2026-11-16 with the proposed defaults
 (D1–D9), and implemented.** `diff`, `check`, `budget init`, the budget
-file, the check and diff results and the GitHub Action are in the tree;
-`check` is in no published release yet, and v0.2.0 is the release that
-will contain it.
+file, the check and diff results and the GitHub Action are in the tree,
+and v0.2.0 is the first release that contains them.
 
 This file keeps the plan's reasoning. Sections 3 to 5 describe what is
 implemented, in outline; the reference is [docs/BUDGET.md](docs/BUDGET.md).

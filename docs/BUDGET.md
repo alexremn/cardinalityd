@@ -1113,9 +1113,9 @@ has an `allowed` list there, so a label added to one of them violates
 
 ## The GitHub Action
 
-Two composite actions in this repository wrap the binary. Neither is in a
-release yet: both are used at a release tag, and the first release that
-will contain them and `check` is v0.2.0, so the examples use `@v0.2.0`.
+Two composite actions in this repository wrap the binary. Both are used at
+a release tag. v0.2.0 is the first release that contains them and `check`,
+so the examples use `@v0.2.0`.
 
 - **`alexremn/cardinalityd/setup`** installs a released binary, verified
   against the release's checksums, and puts it on `PATH`, so that later
