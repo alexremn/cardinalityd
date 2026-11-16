@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode"
@@ -40,11 +41,27 @@ func TestSanitize(t *testing.T) {
 		{"CJK kept", "日本語のテキスト", "日本語のテキスト"},
 		{"combining mark kept", "e\u0301", "e\u0301"},
 		{"valid replacement character kept", fffd, fffd},
+		{"legacy workflow command", "##[error]x", fffd + "#[error]x"},
+		{"legacy workflow command inside", "a ##[add-mask]s", "a " + fffd + "#[add-mask]s"},
+		{"three hashes", "###[x]", "#" + fffd + "#[x]"},
+		{"two legacy commands", "##[a]##[b]", fffd + "#[a]" + fffd + "#[b]"},
+		{"workflow command", "::error::x", fffd + ":error::x"},
+		{"workflow command after spaces", "  ::error::x", "  " + fffd + ":error::x"},
+		{"workflow command after a tab", "\t::error::x", fffd + "::error::x"},
+		{"double colon inside kept", "a::b", "a::b"},
+		{"one colon kept", ":x", ":x"},
+		{"hash bracket kept", "#[x] #x", "#[x] #x"},
+		{"both commands", "::warning::##[add-mask]s", fffd + ":warning::" + fffd + "#[add-mask]s"},
+		{"command behind a control character", "\x1b##[x", fffd + fffd + "#[x"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := Sanitize(tt.in); got != tt.want {
+			got := Sanitize(tt.in)
+			if got != tt.want {
 				t.Errorf("Sanitize(%q) = %q, want %q", tt.in, got, tt.want)
+			}
+			if again := Sanitize(got); again != got {
+				t.Errorf("Sanitize is not idempotent: %q, then %q", got, again)
 			}
 		})
 	}
@@ -215,7 +232,14 @@ func FuzzSanitize(f *testing.F) {
 		if i := strings.IndexFunc(got, func(r rune) bool { return !unicode.IsPrint(r) }); i >= 0 {
 			t.Fatalf("Sanitize(%q) = %q keeps a non-printable rune at byte %d", in, got, i)
 		}
-		clean := utf8.ValidString(in) && strings.IndexFunc(in, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+		if strings.Contains(got, "##[") || strings.HasPrefix(strings.TrimLeft(got, " "), "::") {
+			t.Fatalf("Sanitize(%q) = %q is a workflow command", in, got)
+		}
+		if again := Sanitize(got); again != got {
+			t.Fatalf("Sanitize(%q) = %q, then %q: not idempotent", in, got, again)
+		}
+		clean := utf8.ValidString(in) && strings.IndexFunc(in, func(r rune) bool { return !unicode.IsPrint(r) }) < 0 &&
+			!strings.Contains(in, "##[") && !strings.HasPrefix(strings.TrimLeft(in, " "), "::")
 		if clean && got != in {
 			t.Fatalf("Sanitize(%q) = %q changed clean input", in, got)
 		}
@@ -257,6 +281,34 @@ func TestWriteJSON_EscapesWhatATerminalWouldInterpret(t *testing.T) {
 	}
 }
 
+func TestWriteJSON_EscapesLegacyWorkflowCommands(t *testing.T) {
+	// Arrange
+	in := map[string]string{"##[error]x": "a ###[add-mask]s ##[", "::error::x": "::warning::y"}
+	var buf bytes.Buffer
+
+	// Act
+	if err := WriteJSON(&buf, in); err != nil {
+		t.Fatal(err)
+	}
+
+	// Assert
+	if strings.Contains(buf.String(), "##[") {
+		t.Errorf("raw ##[ in %s", buf.String())
+	}
+	for line := range strings.SplitSeq(buf.String(), "\n") {
+		if strings.HasPrefix(strings.TrimLeft(line, " "), "::") {
+			t.Errorf("line %q starts with ::", line)
+		}
+	}
+	var back map[string]string
+	if err := json.Unmarshal(buf.Bytes(), &back); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	if !reflect.DeepEqual(back, in) {
+		t.Errorf("round trip gave %q, want %q", back, in)
+	}
+}
+
 func TestWriteJSON_LeavesCleanOutputUntouched(t *testing.T) {
 	doc := []byte("{\n  \"a\": \"plain \u00e9\"\n}\n")
 
@@ -278,6 +330,9 @@ func FuzzWriteJSON(f *testing.F) {
 			if r != '\n' && !unicode.IsPrint(r) {
 				t.Fatalf("raw %U in output for %q", r, s)
 			}
+		}
+		if strings.Contains(buf.String(), "##[") {
+			t.Fatalf("raw ##[ in output for %q", s)
 		}
 		var back []string
 		if err := json.Unmarshal(buf.Bytes(), &back); err != nil {

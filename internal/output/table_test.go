@@ -93,6 +93,42 @@ func TestTable_SanitizesHostileCells(t *testing.T) {
 	}
 }
 
+func TestTable_NoLineIsAWorkflowCommand(t *testing.T) {
+	// Arrange
+	tb := NewTable(Column{Header: "A"}, Column{Header: "B"})
+	tb.Row("::add-mask::s", "x")
+	tb.Row("", "::error::x")
+	tb.Row("  ::warning::y")
+
+	// Act
+	out := render(t, tb)
+
+	// Assert
+	for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+		if strings.HasPrefix(strings.TrimLeft(line, " "), "::") {
+			t.Errorf("line %q starts with ::", line)
+		}
+	}
+	if !strings.Contains(out, "\uFFFD:add-mask::s") || !strings.Contains(out, "\uFFFD:error::x") {
+		t.Errorf("the commands are not defused:\n%s", out)
+	}
+}
+
+func TestDefuseLeadingCommand(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"::x", "\uFFFD:x"},
+		{"   ::x", "   \uFFFD:x"},
+		{" a::x", " a::x"},
+		{":", ":"},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := defuseLeadingCommand(tt.in); got != tt.want {
+			t.Errorf("defuseLeadingCommand(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestTable_NoTrailingSpaces(t *testing.T) {
 	tb := NewTable(Column{Header: "A"}, Column{Header: "B"}, Column{Header: "C"})
 	tb.Row("x", "", "")
@@ -205,6 +241,9 @@ func FuzzTable(f *testing.F) {
 		for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
 			if strings.HasSuffix(line, " ") || strings.IndexFunc(line, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 				t.Fatalf("unsafe or padded line %q", line)
+			}
+			if strings.Contains(line, "##[") || strings.HasPrefix(strings.TrimLeft(line, " "), "::") {
+				t.Fatalf("line %q is a workflow command", line)
 			}
 		}
 	})

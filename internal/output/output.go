@@ -15,16 +15,49 @@ import (
 	"unicode/utf8"
 )
 
-const notAvailable = "n/a"
+const (
+	notAvailable = "n/a"
+	// legacyCommand is what the GitHub Actions runner reads as a workflow
+	// command anywhere in a line; commandPrefix starts the current syntax.
+	legacyCommand = "##["
+	commandPrefix = "::"
+)
 
-// Sanitize makes untrusted text safe for a terminal: invalid UTF-8 and every
-// control or non-printable character (including ESC, CR, LF, TAB and the
-// Unicode bidi/format controls) is replaced by U+FFFD.
+// Sanitize makes untrusted text safe for a terminal and for a CI log:
+//   - invalid UTF-8 and every control or non-printable character (including
+//     ESC, CR, LF, TAB and the Unicode bidi/format controls) is replaced by
+//     U+FFFD;
+//   - the first "#" of every "##[" is replaced by U+FFFD, and so is the first
+//     ":" of a text that starts with "::" after spaces.
+//
+// The second rule exists because the GitHub Actions runner reads a log line
+// as a workflow command (::add-mask::, ::stop-commands:: and others) when it
+// starts with "::" after white space, or contains "##[" anywhere, and the
+// names this tool prints come from the code under review. After the first
+// rule the only white space left is the ASCII space. Sanitize is idempotent.
 func Sanitize(s string) string {
-	i := strings.IndexFunc(s, unsafeRune)
-	if i < 0 {
+	if i := strings.IndexFunc(s, unsafeRune); i >= 0 {
+		s = replaceUnsafe(s, i)
+	}
+	if strings.Contains(s, legacyCommand) {
+		s = strings.ReplaceAll(s, legacyCommand, "\uFFFD#[")
+	}
+	return defuseLeadingCommand(s)
+}
+
+// defuseLeadingCommand replaces the first ":" of a text that starts with
+// "::" after spaces.
+func defuseLeadingCommand(s string) string {
+	rest := strings.TrimLeft(s, " ")
+	if !strings.HasPrefix(rest, commandPrefix) {
 		return s
 	}
+	i := len(s) - len(rest)
+	return s[:i] + "\uFFFD" + s[i+1:]
+}
+
+// replaceUnsafe replaces every unsafe rune of s from byte i on.
+func replaceUnsafe(s string, i int) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	b.WriteString(s[:i])
@@ -130,7 +163,7 @@ func WriteJSON(w io.Writer, v any) error {
 	if err := enc.Encode(v); err != nil {
 		return fmt.Errorf("write JSON: %w", err)
 	}
-	if _, err := w.Write(escapeUnprintable(buf.Bytes())); err != nil {
+	if _, err := w.Write(escapeLegacyCommands(escapeUnprintable(buf.Bytes()))); err != nil {
 		return fmt.Errorf("write JSON: %w", err)
 	}
 	return nil
@@ -160,6 +193,19 @@ func escapeUnprintable(doc []byte) []byte {
 		out = fmt.Appendf(out, `\u%04x`, r)
 	}
 	return out
+}
+
+// escapeLegacyCommands writes the first "#" of every "##[" as \u0023, so
+// that no line of the document is a GitHub Actions workflow command. "#"
+// occurs only inside strings, where the escape is valid and decodes to the
+// same text. No line starts with "::": after its indentation every line of
+// the indented document starts with a quote, a bracket or brace, a digit, a
+// minus sign or a literal.
+func escapeLegacyCommands(doc []byte) []byte {
+	if !bytes.Contains(doc, []byte(legacyCommand)) {
+		return doc
+	}
+	return bytes.ReplaceAll(doc, []byte(legacyCommand), []byte(`\u0023#[`))
 }
 
 // rawUnprintable reports the characters the encoder leaves raw although a

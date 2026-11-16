@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"go.yaml.in/yaml/v3"
 
@@ -272,6 +273,43 @@ func TestWriteYAML_ReportsWriteErrors(t *testing.T) {
 	} {
 		if err := WriteYAML(failingWriter{}, "m", s); !errors.Is(err, errWrite) {
 			t.Errorf("%s: err = %v, want %v", name, err, errWrite)
+		}
+	}
+}
+
+// longCommand would start a line of its own if a long value were folded.
+var longCommand = strings.Repeat("a ", 60) + "::error::x"
+
+// TestWriteYAML_NoLineIsAWorkflowCommand keeps names out of the two forms
+// the GitHub Actions runner reads as a command: a line that starts with
+// "::" after white space, and "##[" anywhere in a line.
+func TestWriteYAML_NoLineIsAWorkflowCommand(t *testing.T) {
+	cases := []struct{ metric, label string }{
+		{"::error::pwned", "##[add-mask]secret"},
+		{"m ##[add-mask]s", "###[error]x"},
+		{longCommand, longCommand},
+	}
+	for _, c := range cases {
+		// Act
+		none := writeYAML(t, c.metric)
+		drop := writeYAML(t, c.metric, Suggest(c.metric, c.label, uuidFinding()))
+		norm := writeYAML(t, c.metric, Suggest(c.metric, c.label, pathFinding()))
+
+		// Assert
+		for _, out := range []string{none, drop, norm} {
+			for line := range strings.SplitSeq(out, "\n") {
+				if strings.Contains(line, "##[") || strings.HasPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), "::") {
+					t.Errorf("a workflow command: %q\n%s", line, out)
+				}
+			}
+		}
+		for _, out := range []string{drop, norm} {
+			if rules := decodeStrict(t, out); rules[0].TargetLabel != targetLabel(c.label) {
+				t.Errorf("target_label = %q, want %q", rules[0].TargetLabel, targetLabel(c.label))
+			}
+			if alt := uncommentAlternative(t, out); alt[0].Regex != regexp.QuoteMeta(c.metric) {
+				t.Errorf("commented regex = %q, want %q", alt[0].Regex, regexp.QuoteMeta(c.metric))
+			}
 		}
 	}
 }

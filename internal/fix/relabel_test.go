@@ -139,6 +139,8 @@ func TestRelabel_HostileNames(t *testing.T) {
 		{"leading newline in metric", "\n0", "l", []string{"0", "\n0x"}},
 		{"regex metacharacters and semicolon in metric", `m.*;(x)|y[0-9]+$^\;`, "l", []string{"mfoo;x", "m", "y5", `m.*;(x)|y[0-9]+$^\`}},
 		{"unicode line separators", "m\u2028- action: drop", "l\u2029", []string{"m"}},
+		{"workflow commands", "::error::pwned", "##[add-mask]secret", []string{"mm", ":error::pwned"}},
+		{"workflow commands after long text", longCommand, longCommand, []string{"mm"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

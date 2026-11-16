@@ -116,6 +116,8 @@ func (t *Table) writeLine(b *strings.Builder, line []string, widths []int) {
 		}
 	}
 	// Trimming covers the unpadded last column and empty trailing cells.
-	b.WriteString(strings.TrimRight(l.String(), " "))
+	// Cells are sanitized one by one, so the line as a whole is checked for a
+	// workflow command again: padding or an empty first cell must not make one.
+	b.WriteString(defuseLeadingCommand(strings.TrimRight(l.String(), " ")))
 	b.WriteByte('\n')
 }
