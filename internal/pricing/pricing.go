@@ -3,7 +3,6 @@
 package pricing
 
 import (
-	"bytes"
 	_ "embed" // the default price data ships inside the binary
 	"errors"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/alexremn/cardinalityd/internal/strictyaml"
 )
 
 // SupportedVersion is the data file version this build understands.
@@ -84,8 +85,10 @@ func Load(r io.Reader) (*Catalog, error) {
 	if err := checkVersion(data); err != nil {
 		return nil, err
 	}
+	// A --prices file is written by a user, so YAML aliases are refused here
+	// as in an ownership file.
 	var doc fileDoc
-	if err := decodeStrict(data, &doc); err != nil {
+	if err := strictyaml.Decode(data, &doc); err != nil {
 		return nil, fmt.Errorf("price data: %w", err)
 	}
 	return newCatalog(&doc)
@@ -102,22 +105,6 @@ func checkVersion(data []byte) error {
 	}
 	if head.Version != SupportedVersion {
 		return fmt.Errorf("price data version %d is not supported: this build supports version %d", head.Version, SupportedVersion)
-	}
-	return nil
-}
-
-func decodeStrict(data []byte, v any) error {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	var next yaml.Node
-	switch err := dec.Decode(&next); {
-	case err == nil:
-		return errors.New("multiple YAML documents, want one")
-	case !errors.Is(err, io.EOF):
-		return fmt.Errorf("after the first document: %w", err)
 	}
 	return nil
 }
