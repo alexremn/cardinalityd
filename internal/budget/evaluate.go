@@ -43,7 +43,10 @@ type evaluation struct {
 	// against the patterns once, however often the report repeats it.
 	ruleIndex    map[string]int
 	ignoredLabel map[string]bool
-	summary      Summary
+	// patternMatches counts the wildcard patterns names were matched
+	// against: the cost of finding the rules, which tests check.
+	patternMatches int
+	summary        Summary
 	// missingOwners are owners of the budget the report does not have.
 	missingOwners []string
 	// shared counts the metric names the report and the baseline both have.
@@ -449,7 +452,9 @@ func stopped(ctx context.Context, i int) error {
 func (e *evaluation) ruleIndexOf(name string) int {
 	i, seen := e.ruleIndex[name]
 	if !seen {
-		i = e.b.ruleFor(name)
+		var matched int
+		i, matched = e.b.lookup(name)
+		e.patternMatches += matched
 		e.ruleIndex[name] = i
 	}
 	return i

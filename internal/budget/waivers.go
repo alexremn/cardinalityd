@@ -35,6 +35,9 @@ type waiverIndex struct {
 	now     time.Time
 	first   map[waiverKey]int
 	matched map[waiverKey]int
+	// lookups counts the keys looked up: the cost of matching, which tests
+	// check does not grow with the number of waivers.
+	lookups int
 }
 
 func newWaiverIndex(waivers []waiver, now time.Time) *waiverIndex {
@@ -56,6 +59,7 @@ func (ix *waiverIndex) apply(v *Violation) {
 	if !ok {
 		return
 	}
+	ix.lookups++
 	if _, has := ix.matched[k]; !has {
 		return
 	}
@@ -70,6 +74,7 @@ func (ix *waiverIndex) apply(v *Violation) {
 // run without a baseline pass.
 func (ix *waiverIndex) countPreexisting(metric, label string) {
 	k := waiverKey{metric, label, true}
+	ix.lookups++
 	if _, has := ix.matched[k]; has {
 		ix.matched[k]++
 	}

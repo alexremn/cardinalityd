@@ -282,7 +282,17 @@ func TestLoad_Rejects(t *testing.T) {
 	}
 }
 
-func TestLoad_Limits(t *testing.T) {
+// limitCase is a limit of the budget file, with a file at the limit and one
+// over it. A side of 10,000 entries or more is checked by make scale only
+// (scale_test.go), so that the default test run stays light; the default
+// run keeps one refusal at the sequence limit (metrics rules) and the one at
+// the owners limit.
+type limitCase struct {
+	name, at, over, want   string
+	atInScale, overInScale bool
+}
+
+func limitCases() []limitCase {
 	list := func(n int, item func(i int) string) string {
 		var b strings.Builder
 		for i := range n {
@@ -296,47 +306,62 @@ func TestLoad_Limits(t *testing.T) {
 	owner := func(i int) string { return "  - {owner: o" + strconv.Itoa(i) + ", max_series: 1}\n" }
 	name := func(i int) string { return "l" + strconv.Itoa(i) + ", " }
 	values := func(i int) string { return "l" + strconv.Itoa(i) + ": 1, " }
-	tests := []struct {
-		name     string
-		at, over string
-		want     string
-	}{
-		{"metrics rules", "version: 1\nmetrics:\n" + list(maxRules, rule), "version: 1\nmetrics:\n" + list(maxRules+1, rule), "metrics"},
-		{"waivers", "version: 1\nwaivers:\n" + list(maxWaivers, waiver), "version: 1\nwaivers:\n" + list(maxWaivers+1, waiver), "waivers"},
-		{"owners", "version: 1\nowners:\n" + list(maxOwners, owner), "version: 1\nowners:\n" + list(maxOwners+1, owner), "owners"},
+	return []limitCase{
+		{"metrics rules", "version: 1\nmetrics:\n" + list(maxRules, rule), "version: 1\nmetrics:\n" + list(maxRules+1, rule), "metrics", true, false},
+		{"waivers", "version: 1\nwaivers:\n" + list(maxWaivers, waiver), "version: 1\nwaivers:\n" + list(maxWaivers+1, waiver), "waivers", true, true},
+		{"owners", "version: 1\nowners:\n" + list(maxOwners, owner), "version: 1\nowners:\n" + list(maxOwners+1, owner), "owners", true, false},
 		{"allowed", "version: 1\nmetrics: [{match: a, labels: {allowed: [" + list(maxListEntries, name) + "]}}]\n",
-			"version: 1\nmetrics: [{match: a, labels: {allowed: [" + list(maxListEntries+1, name) + "]}}]\n", "metrics[0].labels.allowed"},
+			"version: 1\nmetrics: [{match: a, labels: {allowed: [" + list(maxListEntries+1, name) + "]}}]\n", "metrics[0].labels.allowed", false, false},
 		{"max_values", "version: 1\nmetrics: [{match: a, labels: {max_values: {" + list(maxListEntries, values) + "}}}]\n",
-			"version: 1\nmetrics: [{match: a, labels: {max_values: {" + list(maxListEntries+1, values) + "}}}]\n", "metrics[0].labels.max_values"},
+			"version: 1\nmetrics: [{match: a, labels: {max_values: {" + list(maxListEntries+1, values) + "}}}]\n", "metrics[0].labels.max_values", false, false},
 		{"wildcard rules", "version: 1\nmetrics:\n" + list(maxWildcardRules, wildcard) + list(maxRules-maxWildcardRules, rule),
-			"version: 1\nmetrics:\n" + list(maxWildcardRules+1, wildcard), "metrics"},
+			"version: 1\nmetrics:\n" + list(maxWildcardRules+1, wildcard), "metrics", true, false},
 		{"ignore_labels", "version: 1\ndefaults: {ignore_labels: [" + list(maxIgnorePatterns, name) + "]}\n",
-			"version: 1\ndefaults: {ignore_labels: [" + list(maxIgnorePatterns+1, name) + "]}\n", "defaults.ignore_labels"},
-		{"sequence in the tree", "version: 1\nmetrics:\n" + list(maxRules, rule), "version: 1\nunknown:\n" + list(maxSequenceItems+1, rule), "unknown"},
-		{"mapping in the tree", "version: 1\n", "version: 1\nunknown: {" + list(maxMappingKeys+1, values) + "}\n", "unknown"},
+			"version: 1\ndefaults: {ignore_labels: [" + list(maxIgnorePatterns+1, name) + "]}\n", "defaults.ignore_labels", false, false},
+		{"sequence in the tree", "version: 1\nmetrics:\n" + list(maxRules, rule), "version: 1\nunknown:\n" + list(maxSequenceItems+1, rule), "unknown", true, true},
+		{"mapping in the tree", "version: 1\n", "version: 1\nunknown: {" + list(maxMappingKeys+1, values) + "}\n", "unknown", false, false},
 		{"keys of a section", "version: 1\ndefaults: {max_series: 1, max_label_values: 1, findings: deny, min_confidence: 0.5, new_metrics: allow, new_labels: deny, ignore_labels: []}\n",
-			"version: 1\ndefaults: {" + list(maxFieldKeys+1, values) + "}\n", "defaults"},
+			"version: 1\ndefaults: {" + list(maxFieldKeys+1, values) + "}\n", "defaults", false, false},
 	}
-	for _, tt := range tests {
+}
+
+func assertAtLimit(t *testing.T, tt *limitCase) {
+	t.Helper()
+	if _, err := Load(strings.NewReader(tt.at)); err != nil {
+		t.Errorf("at the limit: %v", err)
+	}
+}
+
+func assertOverLimit(t *testing.T, tt *limitCase) {
+	t.Helper()
+	_, err := Load(strings.NewReader(tt.over))
+	if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "limit") {
+		t.Errorf("over the limit: error = %v, want one naming %s and the limit", err, tt.want)
+	}
+}
+
+func TestLoad_Limits(t *testing.T) {
+	for _, tt := range limitCases() {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := Load(strings.NewReader(tt.at)); err != nil {
-				t.Errorf("at the limit: %v", err)
+			if !tt.atInScale {
+				assertAtLimit(t, &tt)
 			}
-			_, err := Load(strings.NewReader(tt.over))
-			if err == nil || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), "limit") {
-				t.Errorf("over the limit: error = %v, want one naming %s and the limit", err, tt.want)
+			if !tt.overInScale {
+				assertOverLimit(t, &tt)
 			}
 		})
 	}
 }
 
-func TestLoad_SizeLimit(t *testing.T) {
-	pad := func(total int) string { return minimal + "#" + strings.Repeat("x", total-len(minimal)-2) + "\n" }
+// padded is a budget file of exactly total bytes.
+func padded(total int) string {
+	return minimal + "#" + strings.Repeat("x", total-len(minimal)-2) + "\n"
+}
 
-	if _, err := Load(strings.NewReader(pad(maxFileBytes))); err != nil {
-		t.Errorf("a file of exactly 8 MiB: %v", err)
-	}
-	if _, err := Load(strings.NewReader(pad(maxFileBytes + 1))); err == nil || !strings.Contains(err.Error(), "8 MiB") {
+// TestLoad_SizeLimit: one byte over 8 MiB is refused before the file is
+// parsed. That a file of exactly 8 MiB loads is checked by make scale.
+func TestLoad_SizeLimit(t *testing.T) {
+	if _, err := Load(strings.NewReader(padded(maxFileBytes + 1))); err == nil || !strings.Contains(err.Error(), "8 MiB") {
 		t.Errorf("a file one byte over 8 MiB: error = %v", err)
 	}
 }

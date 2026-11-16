@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 	"testing"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -159,9 +158,11 @@ func TestInit_OldReportWithoutTotalCost(t *testing.T) {
 }
 
 func TestInit_Refuses(t *testing.T) {
-	many := make([]report.Metric, maxRules+1)
-	for i := range many {
-		many[i] = metric(fmt.Sprintf("m%d", i), 1)
+	// More labels than an allowed list may hold; make scale also checks more
+	// metrics than rules.
+	wide := metric("m", 1)
+	for i := range maxListEntries + 1 {
+		wide.Labels = append(wide.Labels, label(fmt.Sprintf("l%d", i), 1))
 	}
 	unpriced := reportOf(metric("m", 1))
 	unpriced.Pricing.Provider, unpriced.Summary.TotalEstimatedMonthlyCostUSD = "", 1
@@ -172,7 +173,7 @@ func TestInit_Refuses(t *testing.T) {
 		fewerMetrics bool
 	}{
 		{"a report without metrics", reportOf(), []string{"no metrics"}, false},
-		{"more metrics than rules", reportOf(many...), []string{"20,000", "fewer metrics"}, true},
+		{"more labels than an allowed list holds", reportOf(wide), []string{"1,000", "fewer metrics"}, true},
 		{"a report without a pricing provider", unpriced, []string{"pricing", "must not be empty"}, false},
 	}
 	for _, tt := range tests {
@@ -255,30 +256,30 @@ func FuzzInit(f *testing.F) {
 	})
 }
 
-func TestInit_BoundsWhatAHostileReportCanMakeItWrite(t *testing.T) {
+// hostileForInit is a report with 25 metrics whose names contain * and n
+// heuristic names on one label.
+func hostileForInit(n int) report.Report {
 	metrics := make([]report.Metric, 0, 26)
 	metrics = append(metrics, metric("plain", 1, label("l", 1)))
 	for i := range 25 {
 		metrics = append(metrics, metric(fmt.Sprintf("star_%02d_*", i), 1))
 	}
-	findings := make([]report.Finding, 0, 100_000)
-	for i := range 100_000 {
+	findings := make([]report.Finding, 0, n)
+	for i := range n {
 		findings = append(findings, finding("plain", "l", fmt.Sprintf("heuristic-%06d", i), 0.9))
 	}
-	r := withFindings(reportOf(metrics...), findings...)
+	return withFindings(reportOf(metrics...), findings...)
+}
 
-	start := time.Now()
-	doc, warnings := mustInit(t, r, 20)
-	elapsed := time.Since(start)
-
-	t.Logf("25 metrics with * and 100,000 heuristic names on one label: %v", elapsed)
-	if elapsed > perfLimit {
-		t.Errorf("took %v", elapsed)
-	}
+// assertBoundedInit checks what a hostile report can make the starter
+// budget hold: 20 names in a comment, one warning, and a reason within its
+// limit, however many there are.
+func assertBoundedInit(t *testing.T, r report.Report, doc string, warnings []string) {
+	t.Helper()
 	if n := strings.Count(doc, "# No rule for metric"); n != 0 {
 		t.Errorf("%d comment lines of their own, want one list", n)
 	}
-	if !strings.Contains(doc, `"star_19_*"`) || strings.Contains(doc, `"star_20_*"`) || !strings.Contains(doc, "and 5 more") {
+	if strings.Count(doc, "#   \"star_") != maxListedNames || !strings.Contains(doc, `"star_19_*"`) || !strings.Contains(doc, "and 5 more") {
 		t.Errorf("the comment does not list 20 names and the count of the others:\n%s", doc[:min(len(doc), 3000)])
 	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "25 metrics") || !strings.Contains(warnings[0], `"star_00_*"`) {
@@ -288,6 +289,16 @@ func TestInit_BoundsWhatAHostileReportCanMakeItWrite(t *testing.T) {
 	if reason := b.waivers[0].reason; len(reason) > maxReasonBytes || !strings.Contains(reason, "heuristic-000000") || !strings.Contains(reason, "more") {
 		t.Errorf("reason of %d bytes: %q", len(reason), reason)
 	}
+}
+
+// TestInit_BoundsWhatAHostileReportCanMakeItWrite: make scale runs the same
+// with 100,000 heuristic names.
+func TestInit_BoundsWhatAHostileReportCanMakeItWrite(t *testing.T) {
+	r := hostileForInit(2_000)
+
+	doc, warnings := mustInit(t, r, 20)
+
+	assertBoundedInit(t, r, doc, warnings)
 }
 
 // assertNoCommandLine fails when a line could be a GitHub Actions workflow

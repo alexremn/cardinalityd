@@ -190,6 +190,13 @@ func (b *Budget) BaselineRules() []string {
 // ruleFor returns the index of the first rule whose match matches name, or
 // -1. Only the wildcard rules before the literal one, if any, are scanned.
 func (b *Budget) ruleFor(name string) int {
+	i, _ := b.lookup(name)
+	return i
+}
+
+// lookup is ruleFor, and also says how many wildcard patterns it matched
+// the name against: what a lookup costs.
+func (b *Budget) lookup(name string) (index, matched int) {
 	limit, ok := b.literal[name]
 	if !ok {
 		limit = len(b.rules)
@@ -198,14 +205,15 @@ func (b *Budget) ruleFor(name string) int {
 		if i >= limit {
 			break
 		}
+		matched++
 		if b.rules[i].pattern.Match(name) {
-			return i
+			return i, matched
 		}
 	}
 	if ok {
-		return limit
+		return limit, matched
 	}
-	return -1
+	return -1, matched
 }
 
 // hasCostCap reports whether any cap is in money, which needs pricing.

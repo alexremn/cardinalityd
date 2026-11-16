@@ -3,17 +3,12 @@ package budget
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"fmt"
 	"math/rand/v2"
-	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
-	"github.com/alexremn/cardinalityd/internal/output"
 	"github.com/alexremn/cardinalityd/internal/report"
 )
 
@@ -131,79 +126,30 @@ func TestRenderers_SayWhatTheJSONLists(t *testing.T) {
 	}
 }
 
-// TestEvaluate_BoundsAHugeResult is the case of a 64 MiB report: 8 metrics
-// of 200,000 labels each, every label over its cap.
-func TestEvaluate_BoundsAHugeResult(t *testing.T) {
-	const metricCount, labelCount = 8, 200_000
-	metrics := make([]report.Metric, 0, metricCount)
-	for i := range metricCount {
-		m := metric(fmt.Sprintf("metric_%d_%s", i, strings.Repeat("n", 1000)), 2)
-		m.Labels = make([]report.Label, 0, labelCount)
-		for j := range labelCount {
-			m.Labels = append(m.Labels, report.Label{Name: fmt.Sprintf("l%d", j), DistinctValues: 2, DistinctValuesExact: true})
-		}
-		metrics = append(metrics, m)
+// labelsOverCaps is a report of one metric whose n labels are each over the
+// budget's cap: n violations.
+func labelsOverCaps(t *testing.T, n int) Result {
+	t.Helper()
+	m := metric("m", 2)
+	m.Labels = make([]report.Label, 0, n)
+	for i := range n {
+		m.Labels = append(m.Labels, report.Label{Name: fmt.Sprintf("l%06d", i), DistinctValues: 2, DistinctValuesExact: true})
 	}
-	head := reportOf(metrics...)
-	b := mustLoad(t, "version: 1\ndefaults: {max_label_values: 1, new_labels: allow}")
-	peak := watchHeap(t)
-
-	start := time.Now()
-	r, err := Evaluate(context.Background(), Input{Now: now, Budget: b, Report: head})
-	elapsed := time.Since(start)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc bytes.Buffer
-	if err := output.WriteJSON(&doc, r); err != nil {
-		t.Fatal(err)
-	}
-	growth := peak()
-	t.Logf("%d violations, %d listed: %v, JSON %d MiB, heap grew by at most %d MiB during the evaluation",
-		r.Summary.Denied, len(r.Violations), elapsed, doc.Len()>>20, growth>>20)
-	if r.Summary.Denied != metricCount*labelCount || r.Summary.UnlistedViolations != metricCount*labelCount-maxListedViolations {
-		t.Errorf("summary = %+v", r.Summary)
-	}
-	if doc.Len() > 32<<20 {
-		t.Errorf("the JSON is %d MiB: the list is not bounded", doc.Len()>>20)
-	}
+	return evaluate(t, "version: 1\ndefaults: {max_label_values: 1, new_labels: allow}", reportOf(m), nil)
 }
 
-// watchHeap samples the heap until the returned function is called, which
-// returns by how much it grew beyond its size at the start.
-func watchHeap(t *testing.T) func() uint64 {
-	t.Helper()
-	runtime.GC()
-	var start runtime.MemStats
-	runtime.ReadMemStats(&start)
-	var (
-		mu   sync.Mutex
-		peak uint64
-		done = make(chan struct{})
-		wg   sync.WaitGroup
-	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		tick := time.NewTicker(20 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			var m runtime.MemStats
-			runtime.ReadMemStats(&m)
-			mu.Lock()
-			peak = max(peak, m.HeapAlloc)
-			mu.Unlock()
-			select {
-			case <-done:
-				return
-			case <-tick.C:
-			}
+// TestEvaluate_TheResultStopsGrowingAtTheLimit: past the limit, more
+// violations add to the counts only, so the JSON of 15,000 violations is as
+// large as that of 11,000. make scale measures 1.6 million.
+func TestEvaluate_TheResultStopsGrowingAtTheLimit(t *testing.T) {
+	smaller, larger := labelsOverCaps(t, maxListedViolations+1_000), labelsOverCaps(t, maxListedViolations+5_000)
+
+	for _, r := range []Result{smaller, larger} {
+		if len(r.Violations) != maxListedViolations || r.Summary.UnlistedViolations != r.Summary.Denied-maxListedViolations {
+			t.Errorf("%d listed, summary %+v", len(r.Violations), r.Summary)
 		}
-	}()
-	return func() uint64 {
-		close(done)
-		wg.Wait()
-		return max(peak, start.HeapAlloc) - start.HeapAlloc
+	}
+	if a, b := len(encode(t, smaller)), len(encode(t, larger)); a != b {
+		t.Errorf("the JSON grew from %d to %d bytes with the violations it does not list", a, b)
 	}
 }
