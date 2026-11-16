@@ -351,8 +351,8 @@ or a review finding:
   It refuses a tag that is not on `main` and will not overwrite a release.
 - **Phase 2: budgets as code.** Section 1 left a diff, a budget file and a
   GitHub Action out of Phase 1; PLAN-PHASE2.md planned them and they are
-  implemented; v0.2.0 is the first release with them. `diff` compares two reports, `check` judges a report against a
-  budget file and exits 4 when it is violated, `budget init` writes a
+  implemented; v0.2.0 is the first release with them. `diff` compares two
+  reports, `check` judges a report against a budget file and exits 4 when it is violated, `budget init` writes a
   starter budget, and two composite actions install the binary and run the
   check (docs/BUDGET.md). What it changed in Phase 1's parts:
   `report.Read` reads a report back within fixed limits (64 MiB, 8 MiB per
