@@ -27,9 +27,9 @@ import (
 // Names are at most source.MaxNameBytes, as the analysis makes them: later
 // output repeats them, such as once per violation of a budget.
 //
-// Measured (TestScaleReadMemory): a 60 MiB document of 1.5 million minimal
-// findings is read at a peak heap of 0.7 to 0.9 GiB and keeps 305 MiB; one
-// of empty top values is refused at a peak of about 0.4 GiB.
+// Measured (TestScaleReadMemory, four runs): a 60 MiB document of 1.5
+// million minimal findings is read at a peak heap of 611 to 832 MiB and keeps
+// 305 MiB; one of empty top values is refused at a peak of 415 MiB.
 const (
 	// MaxFileBytes is the largest report document Read accepts.
 	MaxFileBytes = 64 << 20
@@ -306,8 +306,20 @@ func (d *document) decodeSummary(dec *json.Decoder) error {
 			return refusef("not a cardinalityd report: \"summary.%s\" is missing", k.key)
 		}
 	}
-	if d.Summary.AnalyzedMetrics < 0 {
-		return refusef(`not a cardinalityd report: "summary.analyzed_metrics" is negative`)
+	// A result built from the report copies these and promises they are not
+	// negative.
+	s := d.Summary
+	for _, n := range []struct {
+		key      string
+		negative bool
+	}{
+		{"analyzed_metrics", s.AnalyzedMetrics < 0}, {"findings", s.Findings < 0},
+		{"estimated_monthly_cost_usd", s.EstimatedMonthlyCostUSD < 0},
+		{"total_estimated_monthly_cost_usd", s.TotalEstimatedMonthlyCostUSD < 0},
+	} {
+		if n.negative {
+			return refusef("not a cardinalityd report: \"summary.%s\" is negative", n.key)
+		}
 	}
 	return nil
 }
@@ -348,6 +360,9 @@ func (d *document) metric(m *Metric, raw json.RawMessage) error {
 		if !k.present {
 			return refusef("report lists metric %s without %q", output.Quote(m.Name), k.key)
 		}
+	}
+	if m.EstimatedMonthlyCostUSD < 0 {
+		return refusef("report lists metric %s with a negative \"estimated_monthly_cost_usd\"", output.Quote(m.Name))
 	}
 	if err := checkLabels(m, &keys); err != nil {
 		return err
@@ -417,6 +432,9 @@ func (d *document) finding(f *Finding, _ json.RawMessage) error {
 func (d *document) owner(o *Owner, _ json.RawMessage) error {
 	if err := checkName("an owner", o.Owner); err != nil {
 		return err
+	}
+	if o.EstimatedMonthlyCostUSD < 0 {
+		return refusef("report lists owner %s with a negative \"estimated_monthly_cost_usd\"", output.Quote(o.Owner))
 	}
 	return d.count(1)
 }

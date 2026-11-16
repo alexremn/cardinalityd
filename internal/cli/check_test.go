@@ -74,7 +74,7 @@ func TestCheck_MutatedFixtureGolden(t *testing.T) {
 			golden(t, tt.golden, got.stdout)
 			if tt.format == "json" {
 				r := decodeCheck(t, got.stdout)
-				if got.stderr != "error: the budget is violated: "+output.Plural(uint64(r.Summary.Denied), "violation")+"\n" ||
+				if got.stderr != "error: the budget is violated: "+output.Plural(uint64(r.Summary.Denied), "denied violation")+"\n" ||
 					r.Summary.Denied == 0 || r.Summary.Warned == 0 || r.Summary.Waived == 0 || r.Summary.PreexistingFindings != 7 {
 					t.Errorf("summary = %+v, stderr %q", r.Summary, got.stderr)
 				}
@@ -164,13 +164,13 @@ func TestCheck_ExitCodes(t *testing.T) {
 	}{
 		{"within budget", []string{"--budget", pass, "--report", clean, "--baseline", base}, ExitOK, ""},
 		{"violated", []string{"--budget", fail, "--report", head, "--baseline", base}, ExitViolation,
-			"error: the budget is violated: 1 violation\n"},
+			"error: the budget is violated: 1 denied violation\n"},
 		{"strict without anything left unjudged", []string{"--budget", pass, "--report", clean, "--baseline", base, "--strict"}, ExitOK, ""},
 		{"strict with warnings", []string{"--budget", pass, "--report", warned, "--baseline", base, "--strict"}, ExitIncomplete,
 			"error: --strict: the check has 1 warning\n"},
 		{"warnings without strict", []string{"--budget", pass, "--report", warned, "--baseline", base}, ExitOK, ""},
 		{"violation wins over strict", []string{"--budget", fail, "--report", warned, "--baseline", base, "--strict"}, ExitViolation,
-			"error: the budget is violated: 1 violation\n"},
+			"error: the budget is violated: 1 denied violation\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -413,7 +413,7 @@ func TestCheck_OverTheListLimit(t *testing.T) {
 	got := run(t, "", nil, "check", "--budget", b, "--report", path, "--format", "json")
 	table := run(t, "", nil, "check", "--budget", b, "--report", path)
 
-	if got.code != ExitViolation || got.stderr != "error: the budget is violated: 10,001 violations\n" {
+	if got.code != ExitViolation || got.stderr != "error: the budget is violated: 10,001 denied violations\n" {
 		t.Fatalf("exit %d, stderr %q", got.code, got.stderr)
 	}
 	r := decodeCheck(t, got.stdout)
@@ -463,5 +463,23 @@ func TestPrintError_BoundsTheLines(t *testing.T) {
 	got := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
 	if len(got) != maxErrorLines+1 || got[maxErrorLines-1] != "error: problem 49" || got[maxErrorLines] != "error: … 10 more lines" {
 		t.Errorf("printed %d lines, ending %q", len(got), got[len(got)-2:])
+	}
+}
+
+// TestCheck_TheShippedExampleIsUsable: the documented example budget works
+// with the captures the documentation shows, which have no owners.
+func TestCheck_TheShippedExampleIsUsable(t *testing.T) {
+	base, head, _ := reportFiles(t)
+	const example = "../../examples/cardinality-budget.yaml"
+
+	for _, args := range [][]string{
+		{"check", "--budget", example, "--report", head, "--no-baseline"},
+		{"check", "--budget", example, "--report", head, "--baseline", base},
+	} {
+		got := run(t, "", nil, args...)
+
+		if got.code == ExitError || got.code == ExitUsage {
+			t.Errorf("%v: exit %d, stderr %q", args, got.code, got.stderr)
+		}
 	}
 }

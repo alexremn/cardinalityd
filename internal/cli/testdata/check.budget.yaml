@@ -1,6 +1,7 @@
 # The budget of the check golden files: against the mutated fixture it makes
 # caps, the allowed list, findings and new labels fire, at deny and at warn,
-# with a waiver that applies, one that is unused and one that expired.
+# with two waivers that apply (one to findings the baseline also has) and
+# one that expired.
 version: 1
 
 defaults:

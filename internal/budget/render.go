@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
 	"github.com/alexremn/cardinalityd/internal/output"
 )
@@ -47,15 +48,30 @@ func incompleteListing(r *Result) listing {
 	return listing{len(r.Incomplete), len(r.Incomplete) + r.Summary.UnlistedIncomplete}
 }
 
-// hiddenLine says how many items of a list a view left out; empty when it
-// left out none. When the JSON lists fewer than all items too, it says how
-// many it lists, so that the line stays true.
+// hiddenLine says how many items of a list a view left out, in the words of
+// output.NotShown; empty when it left out none. When the JSON lists fewer
+// than all items too, it says how many it lists, so that the line stays true.
 func hiddenLine(hidden int, noun string, json listing) string {
-	if json.listed >= json.all || hidden <= 0 {
-		return output.NotShown(hidden, noun)
+	if hidden <= 0 {
+		return ""
 	}
-	return fmt.Sprintf("… %s not shown; `--format json` lists %s of all %s", output.Plural(uint64(hidden), "more "+noun),
-		output.Count(uint64(json.listed)), output.Plural(uint64(json.all), noun)) //nolint:gosec // G115: lengths are not negative
+	line := "… " + plural(hidden, "more "+noun) + " not shown; `--format json` "
+	if json.listed >= json.all {
+		return line + "has all of them"
+	}
+	return line + fmt.Sprintf("lists %s of all %s", output.Count(uint64(json.listed)), plural(json.all, noun)) //nolint:gosec // G115: a length
+}
+
+// plural writes a count with its noun: "1 incomplete entry", "2 incomplete
+// entries", "3 violations".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	if stem, ok := strings.CutSuffix(noun, "y"); ok {
+		noun = stem + "ie"
+	}
+	return output.Count(uint64(n)) + " " + noun + "s" //nolint:gosec // G115: counts are not negative
 }
 
 // notApplied returns the waivers that are expired or unused.

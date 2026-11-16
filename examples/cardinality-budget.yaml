@@ -24,16 +24,19 @@ metrics:                       # first match wins
   - match: "debug_*"
     ignore: true
 
-owners:                        # needs a report built with --teams
-  - owner: payments
-    max_series: 300000
-    max_monthly_cost_usd: 120
+# Owners need reports built with --teams: without them check refuses the
+# budget. Remove the # marks of the four lines below to use them.
+# owners:
+#   - owner: payments
+#     max_series: 300000
+#     max_monthly_cost_usd: 120
 
 growth:                        # relative to --baseline; sized for a production report
   max_series_increase_percent: 10
   max_series_increase: 5000
 
-waivers:                       # accept a finding or a new label; never lift a cap
+waivers:                       # with label: a finding, a new label or one outside allowed;
+                               # without: a new metric. A waiver never lifts a cap
   - metric: http_requests_total
     label: path
     reason: "legacy route, tracked in OPS-123"

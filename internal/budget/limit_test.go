@@ -109,7 +109,7 @@ func TestEvaluate_ListsAtMostTheLimitOfIncompleteEntries(t *testing.T) {
 		t.Errorf("the coverage entry is not listed first: %+v", r.Incomplete[0])
 	}
 	table := render(t, func(b *bytes.Buffer) error { return WriteTable(b, r, 0) })
-	if !strings.Contains(table, "… 2 more items not shown; `--format json` lists 10,000 of all 10,002 items") {
+	if !strings.Contains(table, "… 2 more incomplete entries not shown; `--format json` lists 10,000 of all 10,002 incomplete entries") {
 		t.Errorf("the table does not say what the JSON lists:\n%s", table[len(table)-300:])
 	}
 }

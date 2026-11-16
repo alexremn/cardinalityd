@@ -67,7 +67,7 @@ func (a *amount) UnmarshalYAML(n *yaml.Node) error {
 	// The library resolves a number too large for a float as text.
 	v, err := strconv.ParseFloat(n.Value, 64)
 	if !plain(n, tagInt, tagFloat) || !amountText.MatchString(n.Value) || err != nil || math.IsInf(v, 0) {
-		return scalarError(n, "a number written with digits and at most one decimal point, such as 0.5")
+		return scalarError(n, "a number written as digits, or as digits, a point and more digits, such as 500 or 0.5")
 	}
 	*a = amount{value: v, set: true}
 	return nil

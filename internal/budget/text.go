@@ -28,7 +28,7 @@ func WriteTable(w io.Writer, r Result, rows int) error {
 	section(bw, "WAIVED", "violation", waived, s.Waived, vj, rows, func(v Violation) string {
 		return v.Rule + ": " + v.Message + " (waiver: " + v.WaiverReason + ")"
 	})
-	section(bw, "INCOMPLETE", "item", r.Incomplete, s.Incomplete, incompleteListing(&r), rows,
+	section(bw, "INCOMPLETE", "incomplete entry", r.Incomplete, s.Incomplete, incompleteListing(&r), rows,
 		func(e Incomplete) string { return e.Kind + ": " + e.Message })
 	if n := r.Summary.PreexistingFindings; n > 0 {
 		fmt.Fprintf(bw, "\nPre-existing findings: %s on labels that have findings in the baseline too; they were not judged.\n",

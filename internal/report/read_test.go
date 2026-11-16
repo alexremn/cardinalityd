@@ -218,6 +218,16 @@ func TestRead_Refuses(t *testing.T) {
 			`report lists label "request_id" of metric "app_requests_total" without "distinct_values"`},
 		{"a negative metric count", summaryWith(t, "analyzed_metrics", -1),
 			`not a cardinalityd report: "summary.analyzed_metrics" is negative`},
+		{"a negative finding count", summaryWith(t, "findings", -1),
+			`not a cardinalityd report: "summary.findings" is negative`},
+		{"a negative cost", summaryWith(t, "estimated_monthly_cost_usd", -0.01),
+			`not a cardinalityd report: "summary.estimated_monthly_cost_usd" is negative`},
+		{"a negative total cost", summaryWith(t, "total_estimated_monthly_cost_usd", -1),
+			`not a cardinalityd report: "summary.total_estimated_monthly_cost_usd" is negative`},
+		{"a negative cost of a metric", metricWith(t, "estimated_monthly_cost_usd", -1),
+			`report lists metric "app_requests_total" with a negative "estimated_monthly_cost_usd"`},
+		{"a negative cost of an owner", edited(t, func(d map[string]any) { d["owners"].([]any)[0].(map[string]any)["estimated_monthly_cost_usd"] = -1 }),
+			`report lists owner "payments" with a negative "estimated_monthly_cost_usd"`},
 		{"a confidence above one", findingWith(t, "confidence", 1.01),
 			`report lists a finding on metric "app_requests_total" with confidence 1.01, outside 0 to 1`},
 		{"a negative confidence", findingWith(t, "confidence", -0.5),
@@ -350,8 +360,13 @@ func FuzzRead(f *testing.F) {
 		if r.SchemaVersion != SchemaVersion || r.Metrics == nil || r.Findings == nil || r.Warnings == nil {
 			t.Fatalf("accepted a document without the required keys: %+v", r)
 		}
-		if r.Summary.AnalyzedMetrics < 0 {
-			t.Fatalf("accepted a negative metric count: %+v", r.Summary)
+		if s := r.Summary; s.AnalyzedMetrics < 0 || s.Findings < 0 || s.EstimatedMonthlyCostUSD < 0 || s.TotalEstimatedMonthlyCostUSD < 0 {
+			t.Fatalf("accepted a negative count or cost: %+v", r.Summary)
+		}
+		for i := range r.Owners {
+			if r.Owners[i].EstimatedMonthlyCostUSD < 0 {
+				t.Fatalf("accepted a negative cost of owner %+v", r.Owners[i])
+			}
 		}
 		if len(r.Source.Target) > maxTargetBytes || max(len(r.Source.Type), len(r.Source.Backend), len(r.Source.BackendVersion),
 			len(r.GeneratedAt), len(r.Tool.Name), len(r.Tool.Version), len(r.Pricing.Provider), len(r.Pricing.Unit),
@@ -369,8 +384,8 @@ func FuzzRead(f *testing.F) {
 		}
 		names := map[string]bool{}
 		for _, m := range r.Metrics {
-			if m.Name == "" || names[m.Name] || len(m.Name) > source.MaxNameBytes {
-				t.Fatalf("accepted metric name %q empty, twice or too long", m.Name)
+			if m.Name == "" || names[m.Name] || len(m.Name) > source.MaxNameBytes || m.EstimatedMonthlyCostUSD < 0 {
+				t.Fatalf("accepted metric name %q empty, twice or too long, or a negative cost", m.Name)
 			}
 			names[m.Name] = true
 			labels := map[string]bool{}

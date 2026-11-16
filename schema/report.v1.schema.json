@@ -51,7 +51,7 @@
         "analyzed_metrics": {"$ref": "#/$defs/count"},
         "findings": {"$ref": "#/$defs/count"},
         "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimate for the analyzed series."},
-        "total_estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimated monthly cost of total_series, where estimated_monthly_cost_usd is the cost of analyzed_series. Not required: reports written by v0.1.0 lack it, and readers treat it as 0 then."}
+        "total_estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimated monthly cost of total_series, where estimated_monthly_cost_usd is the cost of analyzed_series. Not required: a report written before this field existed (v0.1.0) lacks it, and a reader then has only the cost of the analysed series, estimated_monthly_cost_usd."}
       }
     },
     "metrics": {

@@ -32,7 +32,7 @@ func TestLoad_ExampleFile(t *testing.T) {
 		t.Fatalf("the documented example does not load: %v", err)
 	}
 
-	if b.pricing != "selfhosted" || len(b.rules) != 2 || len(b.owners) != 1 || len(b.waivers) != 1 {
+	if b.pricing != "selfhosted" || len(b.rules) != 2 || len(b.owners) != 0 || len(b.waivers) != 1 {
 		t.Errorf("example loaded as %+v", b)
 	}
 	if !b.rules[1].ignore || b.rules[0].maxValues["route"].value != 300 || len(b.rules[0].allowed) != 4 {
@@ -43,6 +43,35 @@ func TestLoad_ExampleFile(t *testing.T) {
 	}
 	if b.minConfidence != 0.5 || b.findings != Deny || b.newMetrics != Allow || b.newLabels != Deny {
 		t.Errorf("defaults = %+v", b)
+	}
+}
+
+// TestLoad_ExampleOwnersBlock: the example comments its owners out, since
+// they need reports built with --teams; removing the comment marks must give
+// a valid section.
+func TestLoad_ExampleOwnersBlock(t *testing.T) {
+	example, err := os.ReadFile("../../examples/cardinality-budget.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(string(example), "\n")
+	inBlock := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, "# owners:") {
+			inBlock = true
+		}
+		if inBlock && !strings.HasPrefix(line, "#") {
+			break
+		}
+		if inBlock {
+			lines[i] = strings.TrimPrefix(strings.TrimPrefix(line, "#"), " ")
+		}
+	}
+
+	b := mustLoad(t, strings.Join(lines, "\n"))
+
+	if len(b.owners) != 1 || b.owners[0].Owner != "payments" || !b.owners[0].MaxMonthlyCostUSD.set {
+		t.Errorf("the uncommented owners block = %+v", b.owners)
 	}
 }
 
@@ -163,15 +192,15 @@ func TestLoad_Rejects(t *testing.T) {
 		{"owner series zero", "version: 1\nowners: [{owner: a, max_series: 0}]\n", []string{"owners[0].max_series", "at least 1"}},
 		{"growth count float", "version: 1\ngrowth: {max_series_increase: 0.5}\n", []string{`"0.5"`}},
 		// Amounts.
-		{"amount exponent", "version: 1\ndefaults: {min_confidence: 5e-1}\n", []string{`"5e-1"`, "decimal point"}},
+		{"amount exponent", "version: 1\ndefaults: {min_confidence: 5e-1}\n", []string{`"5e-1"`, "a point and more digits"}},
 		{"amount sign", "version: 1\ngrowth: {max_series_increase_percent: -5}\n", []string{`"-5"`}},
 		{"amount plus", "version: 1\ngrowth: {max_series_increase_percent: +5}\n", []string{`"+5"`}},
 		{"amount infinity", "version: 1\npricing: x\ntotal: {max_monthly_cost_usd: .inf}\n", []string{`".inf"`}},
 		{"amount nan", "version: 1\ndefaults: {min_confidence: .nan}\n", []string{`".nan"`}},
 		{"amount quoted", "version: 1\ndefaults: {min_confidence: \"0.5\"}\n", []string{"quoted"}},
-		{"amount leading point", "version: 1\ndefaults: {min_confidence: .5}\n", []string{`".5"`}},
-		{"amount trailing point", "version: 1\ndefaults: {min_confidence: 5.}\n", []string{`"5."`}},
-		{"amount too large", "version: 1\npricing: x\ntotal: {max_monthly_cost_usd: 1" + strings.Repeat("0", 400) + "}\n", []string{"line 3", "decimal point"}},
+		{"amount leading point", "version: 1\ndefaults: {min_confidence: .5}\n", []string{`".5" is not a number written as digits, or as digits, a point and more digits, such as 500 or 0.5`}},
+		{"amount trailing point", "version: 1\ndefaults: {min_confidence: 5.}\n", []string{`"5." is not a number written as digits, or as digits, a point and more digits, such as 500 or 0.5`}},
+		{"amount too large", "version: 1\npricing: x\ntotal: {max_monthly_cost_usd: 1" + strings.Repeat("0", 400) + "}\n", []string{"line 3", "a point and more digits"}},
 		{"confidence zero", "version: 1\ndefaults: {min_confidence: 0}\n", []string{"defaults.min_confidence", "above 0 and below 1"}},
 		{"confidence one", "version: 1\ndefaults: {min_confidence: 1}\n", []string{"defaults.min_confidence", "above 0 and below 1"}},
 		{"total cost zero", "version: 1\npricing: x\ntotal: {max_monthly_cost_usd: 0}\n", []string{"total.max_monthly_cost_usd", "above 0"}},

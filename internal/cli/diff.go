@@ -66,6 +66,7 @@ and with 2 on a usage error.`,
 	f := cmd.Flags()
 	f.StringVar(&format, "format", formatTable, "output format: table, json or markdown")
 	f.IntVar(&rows, flagLimit, defaultRows,
-		"metrics, and findings of each list, that table and markdown show; 0 for all. json always has all")
+		"rows of each list that table and markdown show: metrics, the labels under each metric, and each list of findings; "+
+			"0 for all. json always has all")
 	return cmd
 }

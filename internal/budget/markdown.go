@@ -28,7 +28,7 @@ func WriteMarkdown(w io.Writer, r Result, rows int) error {
 	violationTable(bw, "Violations", denied, s.Denied, vj, rows, false)
 	violationTable(bw, "Warned", warned, s.Warned, vj, rows, false)
 	violationTable(bw, "Waived", waived, s.Waived, vj, rows, true)
-	list(bw, "Incomplete", "item", r.Incomplete, s.Incomplete, incompleteListing(&r), rows,
+	list(bw, "Incomplete", "incomplete entry", r.Incomplete, s.Incomplete, incompleteListing(&r), rows,
 		func(e Incomplete) string { return e.Kind + ": " + output.MarkdownCode(e.Message) })
 	if n := r.Summary.PreexistingFindings; n > 0 {
 		fmt.Fprintf(bw, "\n%s on labels that have findings in the baseline too were not judged.\n",

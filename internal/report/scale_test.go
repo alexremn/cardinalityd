@@ -71,7 +71,8 @@ func TestScaleReadMemory(t *testing.T) {
 		maxKept     uint64
 		description string
 	}{
-		// Measured with make scale: peaks of 659 and 832 MiB in two runs, 305 MiB kept.
+		// Measured with make scale: peaks of 611 to 832 MiB in four runs (659, 832, 611
+		// and 651 MiB), 305 MiB kept.
 		{"minimal findings", withArray(t, "findings", findings), "", 1536 << 20, 400 << 20, "decoded"},
 		// Measured with make scale: a peak of 415 MiB, nothing kept.
 		{"empty top values", withArray(t, "metrics", strings.Join(topValues, ",")),

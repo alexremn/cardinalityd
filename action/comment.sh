@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Posts the Markdown result of the check as a pull-request comment, or
-# updates the comment an earlier run posted. The verdict of the gate does
-# not depend on the comment, so a failure to post is a warning, not an error.
+# updates the first comment on the pull request that starts with the marker
+# below, whoever wrote it. The verdict of the gate does not depend on the
+# comment, so a failure to post is a warning, not an error.
 #
 # Environment: GH_TOKEN, CARDINALITYD_SERVER_URL (github.server_url),
 # GITHUB_REPOSITORY, PR_NUMBER, MARKDOWN_FILE, and the runner's RUNNER_TEMP

@@ -30,9 +30,10 @@ func newCheck(streams IO) *cobra.Command {
 		Short: "Check a report against a cardinality budget file and fail when it is exceeded",
 		Long: `Checks a report that 'analyze --format json' wrote against a budget file:
 caps on the series of each metric, the distinct values of each label, the
-total series and cost and the series and cost of each owner, the findings,
-and, against a baseline report such as one of the base commit of a pull
-request, new metrics, new labels and growth.
+total series and cost and the series and cost of each owner; the labels
+outside a rule's allowed list; the findings; and, against a baseline report
+such as one of the base commit of a pull request, new metrics, new labels and
+growth.
 
 The report and the baseline are files, or - for stdin (one of the two). A
 budget with rules relative to a baseline needs --baseline, or --no-baseline
@@ -179,7 +180,7 @@ func (o *checkOptions) write(streams IO, r budget.Result) error {
 // passed one with something left unjudged into exit code 3.
 func (o *checkOptions) verdict(r budget.Result) error {
 	if n := r.Summary.Denied; n > 0 { // exactly when the result is fail
-		return exitError{code: ExitViolation, msg: "the budget is violated: " + output.Plural(uint64(n), "violation")}
+		return exitError{code: ExitViolation, msg: "the budget is violated: " + output.Plural(uint64(n), "denied violation")}
 	}
 	// The summary counts the incomplete entries the result does not list too.
 	if !o.strict || (r.Summary.Incomplete == 0 && len(r.Warnings) == 0) {
