@@ -373,12 +373,14 @@ Everything read from a network endpoint or a file is untrusted.
   quoted or not; text keys take any unquoted scalar as text), because the
   library truncates `1.5` into an integer, reads `010` as octal, and
   decodes a null as an absent key: a typo must not switch a rule off.
-  Literal rules and waivers are looked up in maps, not scanned.
-  Tests hold each case to a ceiling of 10 seconds (`perfLimit`) and log
-  the time; measured under the race detector on the development machine:
-  8.4 ms for 20,000 literal rules against 20,000 metrics, 111 ms for
-  20,000 waivers against 20,000 violations, and 2.45 s for 1,000 wildcard
-  rules against 50,000 metrics and 500,000 findings.
+  Literal rules and waivers are looked up in maps, not scanned. The tests
+  of the commit gate assert that by counting work, never by time: rule
+  lookups equal the distinct metric names, and pattern matches do not grow
+  with the number of literal rules or of findings. `make scale` measures
+  the large cases; on the development machine: 1.6 ms for 20,000 literal
+  rules against 20,000 metrics, 39 ms for 20,000 waivers against 20,000
+  violations, and 428 ms for 1,000 wildcard rules against 50,000 metrics
+  and 500,000 findings.
 - Label values and server messages are sanitised before they reach a
   terminal (escape sequences, bidi overrides). JSON output escapes every
   non-printable character, including the ones the encoder leaves raw.
@@ -549,6 +551,9 @@ timestamp and exemplar only to discard them.
   with the demo budget.
 - `make scale` streams five million series through the API source and
   records wall time and peak memory. It runs every `TestScale…` test, one
-  package at a time, in the three packages that have them, `internal/cli`,
-  `internal/source/otlp` and `internal/report`, so it also measures the
-  memory bounds of the OTLP and report readers.
+  package at a time, in the four packages that have them, `internal/cli`,
+  `internal/source/otlp`, `internal/report` and `internal/budget`, so it
+  also measures the memory bounds of the OTLP and report readers and the
+  large cases of the budget evaluation. Ceilings on time and memory live
+  only there: no test of `make check` asserts elapsed time, because the
+  same test runs several times slower on a CI runner.

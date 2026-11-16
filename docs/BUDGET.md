@@ -194,9 +194,9 @@ exactly one name.
 **First match wins.** A metric is governed by the first rule in file order
 whose `match` matches its name, literal or not: a literal rule at position
 7 loses to a wildcard rule at position 3 that also matches. Literal rules
-are looked up by name rather than scanned. A test holds 20,000 literal
-rules against 20,000 metrics to a ceiling of 10 seconds; measured under
-the race detector on the development machine, it takes 8.4 ms. A metric
+are looked up by name rather than scanned: a test counts the lookups, and
+`make scale` measures 20,000 literal rules against 20,000 metrics at
+1.6 ms on the development machine. A metric
 is matched against every wildcard rule before its literal one, and every
 label against every `ignore_labels` pattern, which is why a budget has at
 most 1,000 wildcard rules and 100 `ignore_labels` patterns.

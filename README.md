@@ -805,7 +805,7 @@ make cover    # coverage with an 80 % floor
 make fuzz     # a short pass over every fuzz target
 make gate     # the pull-request gate on the demo fixture with the built binary
 make e2e      # against real Prometheus, VictoriaMetrics, Thanos, Mimir, Cortex and an OpenTelemetry Collector, budget flows included
-make scale    # the five-million-series run, and the memory bounds of the OTLP and report readers
+make scale    # the five-million-series run, the memory bounds of the OTLP and report readers, the large budget cases
 make demo     # the guided tour
 ```
 
