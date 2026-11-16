@@ -21,7 +21,8 @@
     "analyzed_series": 487,
     "analyzed_metrics": 14,
     "findings": 7,
-    "estimated_monthly_cost_usd": 0.0326
+    "estimated_monthly_cost_usd": 0.0326,
+    "total_estimated_monthly_cost_usd": 0.0326
   },
   "metrics": [
     {

@@ -115,7 +115,7 @@ func TestBuild_Summary(t *testing.T) {
 
 	want := Summary{
 		TotalSeries: 2000, AnalyzedSeries: 1160, AnalyzedMetrics: 3,
-		Findings: 1, EstimatedMonthlyCostUSD: 11.6,
+		Findings: 1, EstimatedMonthlyCostUSD: 11.6, TotalEstimatedMonthlyCostUSD: 20,
 	}
 	if r.Summary != want {
 		t.Errorf("summary = %+v, want %+v", r.Summary, want)
@@ -318,8 +318,8 @@ func TestBuild_TotalNeverBelowAnalyzed(t *testing.T) {
 
 	r := Build(in)
 
-	if r.Summary.TotalSeries != 1160 {
-		t.Errorf("total = %d, want the analyzed 1160", r.Summary.TotalSeries)
+	if r.Summary.TotalSeries != 1160 || r.Summary.TotalEstimatedMonthlyCostUSD != r.Summary.EstimatedMonthlyCostUSD {
+		t.Errorf("total = %d at %v, want the analyzed 1160 at the analyzed cost", r.Summary.TotalSeries, r.Summary.TotalEstimatedMonthlyCostUSD)
 	}
 	for _, m := range r.Metrics {
 		if m.Share > 1 {
@@ -680,5 +680,21 @@ func golden(t *testing.T, name string, got []byte) {
 	}
 	if !bytes.Equal(got, want) {
 		t.Errorf("%s differs from the golden file; rerun with -update and review the diff.\n--- got ---\n%s\n--- want ---\n%s", name, got, want)
+	}
+}
+
+func TestSource_Describe(t *testing.T) {
+	tests := []struct {
+		in   Source
+		want string
+	}{
+		{Source{Type: "scrape", Target: "stdin"}, "scrape stdin"},
+		{Source{Type: "prom-api", Target: "http://p:9090", Backend: "prometheus", BackendVersion: "3.16.0"}, "prom-api http://p:9090 (prometheus 3.16.0)"},
+		{Source{Type: "prom-api", Target: "http://m", Backend: "mimir"}, "prom-api http://m (mimir)"},
+	}
+	for _, tt := range tests {
+		if got := tt.in.Describe(); got != tt.want {
+			t.Errorf("Describe(%+v) = %q, want %q", tt.in, got, tt.want)
+		}
 	}
 }

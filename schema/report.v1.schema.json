@@ -50,7 +50,8 @@
         "analyzed_series": {"$ref": "#/$defs/count", "description": "Sum of series over the metrics array, pinned at the largest representable count rather than wrapping around."},
         "analyzed_metrics": {"$ref": "#/$defs/count"},
         "findings": {"$ref": "#/$defs/count"},
-        "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimate for the analyzed series."}
+        "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimate for the analyzed series."},
+        "total_estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "Estimated monthly cost of total_series, where estimated_monthly_cost_usd is the cost of analyzed_series. Not required: reports written by v0.1.0 lack it, and readers treat it as 0 then."}
       }
     },
     "metrics": {

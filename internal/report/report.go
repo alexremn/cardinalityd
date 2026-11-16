@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/alexremn/cardinalityd/internal/analyze"
@@ -52,6 +53,16 @@ type Source struct {
 	BackendVersion string `json:"backend_version,omitempty"`
 }
 
+// Describe returns the source as one line: its type, its target and, when
+// known, the backend and its version.
+func (s Source) Describe() string {
+	text := s.Type + " " + s.Target
+	if s.Backend != "" {
+		text += " (" + strings.TrimSpace(s.Backend+" "+s.BackendVersion) + ")"
+	}
+	return text
+}
+
 // Pricing describes the price data behind the cost estimates.
 type Pricing struct {
 	Provider    string `json:"provider"`
@@ -70,6 +81,11 @@ type Summary struct {
 	AnalyzedMetrics         int     `json:"analyzed_metrics"`
 	Findings                int     `json:"findings"`
 	EstimatedMonthlyCostUSD float64 `json:"estimated_monthly_cost_usd"`
+	// TotalEstimatedMonthlyCostUSD prices TotalSeries, where
+	// EstimatedMonthlyCostUSD prices AnalyzedSeries: a cost cap must be
+	// judged on all series, and an API run analyses only the largest metrics.
+	// Zero in reports of v0.1.0, which lack the field.
+	TotalEstimatedMonthlyCostUSD float64 `json:"total_estimated_monthly_cost_usd"`
 }
 
 // Metric is the analysis of one metric name.
@@ -232,11 +248,12 @@ func Build(in Input) Report {
 		r.Owners = buildOwners(owners, analyzed, in.Estimator)
 	}
 	r.Summary = Summary{
-		TotalSeries:             total,
-		AnalyzedSeries:          analyzed,
-		AnalyzedMetrics:         len(r.Metrics),
-		Findings:                len(r.Findings),
-		EstimatedMonthlyCostUSD: money(in.Estimator.MonthlyUSD(analyzed)),
+		TotalSeries:                  total,
+		AnalyzedSeries:               analyzed,
+		AnalyzedMetrics:              len(r.Metrics),
+		Findings:                     len(r.Findings),
+		EstimatedMonthlyCostUSD:      money(in.Estimator.MonthlyUSD(analyzed)),
+		TotalEstimatedMonthlyCostUSD: money(in.Estimator.MonthlyUSD(total)),
 	}
 	return r
 }
