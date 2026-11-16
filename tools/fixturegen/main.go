@@ -1,7 +1,7 @@
 // Command fixturegen writes a deterministic synthetic Prometheus exposition
 // and, on request, the exact truth about its cardinality as indented JSON.
 //
-//	fixturegen [-seed N] [-scale N] [-o FILE] [-truth FILE]
+//	fixturegen [-seed N] [-scale N] [-mutate] [-o FILE] [-truth FILE]
 //
 // Errors exit 1, bad flags 2.
 package main
@@ -27,6 +27,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	seed := flags.Uint64("seed", 1, "seed for the pseudo-random label values")
 	scale := flags.Int("scale", fixtures.DefaultScale, "series per exploding metric")
+	mutate := flags.Bool("mutate", false, "add one exploding label per heuristic to control metrics")
 	out := flags.String("o", "-", "exposition file, - for stdout")
 	truthPath := flags.String("truth", "", "also write the truth as indented JSON to this file")
 	if err := flags.Parse(args); err != nil {
@@ -40,7 +41,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if err := generate(fixtures.Spec{Seed: *seed, Scale: *scale}, *out, *truthPath, stdout); err != nil {
+	if err := generate(fixtures.Spec{Seed: *seed, Scale: *scale, Mutate: *mutate}, *out, *truthPath, stdout); err != nil {
 		fmt.Fprintf(stderr, "fixturegen: %v\n", err)
 		return 1
 	}

@@ -28,6 +28,12 @@ type exploder struct {
 	value                             func(*rand.Rand) string
 }
 
+// mutation is a label Spec.Mutate adds to a control family.
+type mutation struct {
+	family, label, heuristic string
+	value                    func(*rand.Rand) string
+}
+
 // Control label values are short, fixed and shaped like nothing an
 // exploding label uses: no long digit runs, hex words, dates, dotted quads,
 // generated suffixes or ID path segments.
@@ -66,6 +72,20 @@ var exploders = []exploder{
 	{"fixture_ip_connections", "gauge", "Open connections by client address.", "client_ip", "ip-address", ipv4},
 	{"fixture_pod_restarts_total", "counter", "Container restarts by pod.", "pod", "pod-suffix", podName},
 	{"fixture_path_requests_total", "counter", "Requests by raw request path.", "path", "path-with-id", pathWithID},
+}
+
+// mutations are ascending by family, then label. The smallest host, the
+// queue depth, has 8 series: enough for every shape to score above the
+// default minimum confidence, provided numeric IDs sit under a label name
+// that says they are IDs (otherwise they need 1,000 distinct values).
+var mutations = []mutation{
+	{"fixture_cpu_seconds_total", "pod", "pod-suffix", podName},
+	{"fixture_cpu_seconds_total", "trace_id", "hex-id", hexID},
+	{"fixture_http_requests_total", "client_ip", "ip-address", ipv4},
+	{"fixture_http_requests_total", "path", "path-with-id", pathWithID},
+	{"fixture_http_requests_total", "request_id", "uuid", uuidV4},
+	{"fixture_queue_depth", "enqueued_at", "timestamp", timestamp},
+	{"fixture_queue_depth", "job_id", "numeric-id", numericID},
 }
 
 // uuidV4 returns a canonical lowercase version 4 UUID.

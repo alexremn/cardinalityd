@@ -33,6 +33,7 @@ func TestRun_WritesExpositionToStdout(t *testing.T) {
 		{"defaults", nil, fixtures.Spec{Seed: 1, Scale: fixtures.DefaultScale}},
 		{"seed and scale", []string{"-seed", "4", "-scale", "3"}, fixtures.Spec{Seed: 4, Scale: 3}},
 		{"explicit dash", []string{"-o", "-", "-scale", "2"}, fixtures.Spec{Seed: 1, Scale: 2}},
+		{"mutate", []string{"-mutate", "-scale", "2"}, fixtures.Spec{Seed: 1, Scale: 2, Mutate: true}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
