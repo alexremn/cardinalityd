@@ -30,50 +30,54 @@ func resourceOf(n int) []string {
 	return attrs
 }
 
-func TestStream_AResourceTooLargeToMultiplyIsRefusedAtOnce(t *testing.T) {
-	// The reviewer's shape: 20,000 resource attributes, 2,000 empty points,
-	// in 335 KB.
+// tooLargeResource is the reviewer's shape: 20,000 resource attributes and
+// 2,000 empty points, in 335 KB.
+func tooLargeResource() string {
 	attrs := make([]string, 0, 20_000)
 	for i := range 20_000 {
 		attrs = append(attrs, `{"key":"k`+strconv.Itoa(i)+`","value":{}}`)
 	}
-	points := slices.Repeat([]string{"{}"}, 2000)
-	in := doc(attrs, noScope, metricOf("m", "gauge", points...))
-	start := time.Now()
+	return doc(attrs, noScope, metricOf("m", "gauge", slices.Repeat([]string{"{}"}, 2000)...))
+}
 
-	_, _, err := stream(t, in)
+// TestStream_AResourceTooLargeToMultiplyIsRefusedAtOnce: the resource is
+// refused while it is read, before any of its points becomes a series. make
+// scale times it (TestScaleTooLargeResourceIsRefusedAtOnce).
+func TestStream_AResourceTooLargeToMultiplyIsRefusedAtOnce(t *testing.T) {
+	series, _, err := stream(t, tooLargeResource())
 
 	if err == nil || !strings.Contains(err.Error(), "more than 512 attributes") {
 		t.Errorf("error = %v, want the attribute count limit", err)
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Errorf("took %s", elapsed)
+	if len(series) != 0 {
+		t.Errorf("%d series reached the sink before the refusal", len(series))
 	}
 }
 
-func TestStream_TheLargestResourceCostsLittlePerPoint(t *testing.T) {
-	// 512 resource attributes, the most allowed; 20,000 repeated points and
-	// 2,000 new series.
+// largestResource is 512 resource attributes, the most allowed, under
+// 20,000 repeated points and 2,000 new series.
+func largestResource() string {
 	points := slices.Repeat([]string{"{}"}, 20_000)
 	for i := range 2000 {
 		points = append(points, point(attr("id", str(strconv.Itoa(i)))))
 	}
-	in := doc(resourceOf(maxResourceAttributes), noScope, metricOf("m", "gauge", points...))
-	src, err := New(Options{Target: "-", Stdin: strings.NewReader(in)})
+	return doc(resourceOf(maxResourceAttributes), noScope, metricOf("m", "gauge", points...))
+}
+
+// TestStream_TheLargestResourceIsRead checks the result only: what reading it
+// costs per point is measured by make scale, in TestScaleReadMemory's shapes
+// "largest resource, repeated points" and "largest resource, new series".
+func TestStream_TheLargestResourceIsRead(t *testing.T) {
+	src, err := New(Options{Target: "-", Stdin: strings.NewReader(largestResource())})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sink := &counting{}
-	start := time.Now()
 
 	_, err = src.Stream(context.Background(), sink)
 
 	if err != nil || sink.n != 2001 {
 		t.Fatalf("error = %v, series = %d", err, sink.n)
-	}
-	// Generous for the race detector; without it this is well under a second.
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Errorf("took %s for 22,000 points", elapsed)
 	}
 }
 

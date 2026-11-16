@@ -19,6 +19,12 @@ import (
 // could be at most before the input was read token by token.
 const documentBytes = 63 << 20
 
+// maxReadTime is the ceiling of reading one measured document. The slowest
+// shape logged takes 2.7 s ("largest resource, new series"); a reader that
+// handled the resource's 512 attributes again on every one of the 22 million
+// repeated points would take minutes.
+const maxReadTime = 30 * time.Second
+
 // shape is a measured document: the points of one gauge under a resource.
 type shape struct {
 	name     string
@@ -125,6 +131,25 @@ func measure(t *testing.T, path string, size, points int, fails bool) {
 	// --memory-limit of 512 MiB.
 	if peak > 256<<20 {
 		t.Errorf("peak RSS %d MiB", peak>>20)
+	}
+	if elapsed > maxReadTime {
+		t.Errorf("took %s, more than %s", elapsed, maxReadTime)
+	}
+}
+
+// TestScaleTooLargeResourceIsRefusedAtOnce times the refusal of a resource
+// of 20,000 attributes, which the default test run checks happens before
+// any of its points is read.
+func TestScaleTooLargeResourceIsRefusedAtOnce(t *testing.T) {
+	const ceiling = 2 * time.Second
+	start := time.Now()
+
+	_, _, err := stream(t, tooLargeResource())
+
+	elapsed := time.Since(start)
+	t.Logf("a resource of 20,000 attributes refused in %s: %v", elapsed.Round(time.Microsecond), err)
+	if err == nil || elapsed > ceiling {
+		t.Errorf("error = %v after %s, want a refusal within %s", err, elapsed, ceiling)
 	}
 }
 
