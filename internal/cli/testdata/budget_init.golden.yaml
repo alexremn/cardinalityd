@@ -1,0 +1,117 @@
+# Starter budget written by `cardinalityd budget init` from a scrape report generated at 2026-11-14T12:00:00Z,
+# with 20% headroom on every cap.
+# It is a starting point: review every cap, rule and waiver before relying on it.
+
+version: 1
+pricing: selfhosted
+# max_series and max_label_values are the caps of the largest metric and the largest label
+# of the report, so a metric or label without a rule of its own may grow as large as the
+# largest one today: tighten them.
+defaults:
+  max_series: 144
+  max_label_values: 36
+  findings: deny
+  new_metrics: allow
+  new_labels: deny
+  # ignore_labels: [job, instance, pod]
+  #   Labels no rule judges. Needed when one budget serves both a scrape report and a prom-api
+  #   report, whose series also carry the labels of their targets. A rule must not name an
+  #   ignored label, so remove these labels from the rules below when you set it.
+total:
+  max_series: 585
+  max_monthly_cost_usd: 0.05
+# One rule per metric of the report: its series, a cap per label and its labels.
+metrics:
+  - match: fixture_build_info
+    max_series: 2
+    labels:
+      allowed: [goversion, version]
+      max_values: {goversion: 2, version: 2}
+  - match: fixture_cpu_seconds_total
+    max_series: 77
+    labels:
+      allowed: [cpu, mode]
+      max_values: {cpu: 20, mode: 5}
+  - match: fixture_hex_spans_total
+    max_series: 36
+    labels:
+      allowed: [env, trace_id]
+      max_values: {env: 4, trace_id: 36}
+  - match: fixture_http_requests_total
+    max_series: 144
+    labels:
+      allowed: [code, handler, method]
+      max_values: {code: 6, handler: 8, method: 5}
+  - match: fixture_ip_connections
+    max_series: 36
+    labels:
+      allowed: [client_ip, env]
+      max_values: {client_ip: 36, env: 4}
+  - match: fixture_numeric_orders_total
+    max_series: 36
+    labels:
+      allowed: [env, order_id]
+      max_values: {env: 4, order_id: 36}
+  - match: fixture_path_requests_total
+    max_series: 36
+    labels:
+      allowed: [env, path]
+      max_values: {env: 4, path: 36}
+  - match: fixture_pod_restarts_total
+    max_series: 36
+    labels:
+      allowed: [env, pod]
+      max_values: {env: 4, pod: 36}
+  - match: fixture_queue_depth
+    max_series: 10
+    labels:
+      allowed: [queue]
+      max_values: {queue: 10}
+  - match: fixture_request_duration_seconds_bucket
+    max_series: 87
+    labels:
+      allowed: [handler, le]
+      max_values: {handler: 8, le: 15}
+  - match: fixture_request_duration_seconds_count
+    max_series: 8
+    labels:
+      allowed: [handler]
+      max_values: {handler: 8}
+  - match: fixture_request_duration_seconds_sum
+    max_series: 8
+    labels:
+      allowed: [handler]
+      max_values: {handler: 8}
+  - match: fixture_timestamp_events_total
+    max_series: 36
+    labels:
+      allowed: [env, started_at]
+      max_values: {env: 4, started_at: 36}
+  - match: fixture_uuid_requests_total
+    max_series: 36
+    labels:
+      allowed: [env, request_id]
+      max_values: {env: 4, request_id: 36}
+# One per label with findings in the report: replace each reason, or fix the label and remove the waiver.
+waivers:
+  - metric: fixture_hex_spans_total
+    label: trace_id
+    reason: 'placeholder: the report flags this label (hex-id); replace this with why it is accepted'
+  - metric: fixture_ip_connections
+    label: client_ip
+    reason: 'placeholder: the report flags this label (ip-address); replace this with why it is accepted'
+  - metric: fixture_numeric_orders_total
+    label: order_id
+    reason: 'placeholder: the report flags this label (numeric-id); replace this with why it is accepted'
+  - metric: fixture_path_requests_total
+    label: path
+    reason: 'placeholder: the report flags this label (path-with-id); replace this with why it is accepted'
+  - metric: fixture_pod_restarts_total
+    label: pod
+    reason: 'placeholder: the report flags this label (pod-suffix); replace this with why it is accepted'
+  - metric: fixture_timestamp_events_total
+    label: started_at
+    reason: 'placeholder: the report flags this label (timestamp); replace this with why it is accepted'
+  - metric: fixture_uuid_requests_total
+    label: request_id
+    reason: 'placeholder: the report flags this label (uuid); replace this with why it is accepted'

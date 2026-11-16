@@ -1,0 +1,39 @@
+FAIL: 15 denied, 3 warned, 2 waived, 0 incomplete
+
+Budget:   testdata/check.budget.yaml (version 1)
+Report:   scrape stdin, generated 2026-11-14T12:00:00Z: 487 of 487 series analysed in 14 metrics
+Baseline: scrape stdin, generated 2026-11-14T12:00:00Z: 487 of 487 series analysed in 14 metrics
+
+VIOLATIONS
+- max_label_values: label "pod" of metric "fixture_cpu_seconds_total" has 64 distinct values, more than the cap of 50
+- max_label_values: label "trace_id" of metric "fixture_cpu_seconds_total" has 64 distinct values, more than the cap of 50
+- max_label_values: label "client_ip" of metric "fixture_http_requests_total" has 120 distinct values, more than the cap of 50
+- max_label_values: label "path" of metric "fixture_http_requests_total" has 120 distinct values, more than the cap of 50
+- max_label_values: label "request_id" of metric "fixture_http_requests_total" has 120 distinct values, more than the cap of 50
+- label_not_allowed: label "client_ip" of metric "fixture_http_requests_total" is not one of the labels the rule "fixture_http_requests_total" allows
+- label_not_allowed: label "path" of metric "fixture_http_requests_total" is not one of the labels the rule "fixture_http_requests_total" allows
+- label_not_allowed: label "request_id" of metric "fixture_http_requests_total" is not one of the labels the rule "fixture_http_requests_total" allows
+- finding: label "trace_id" of metric "fixture_cpu_seconds_total" looks unbounded: the "hex-id" heuristic flags it with 85% confidence
+- finding: label "client_ip" of metric "fixture_http_requests_total" looks unbounded: the "ip-address" heuristic flags it with 85% confidence
+- finding: label "path" of metric "fixture_http_requests_total" looks unbounded: the "path-with-id" heuristic flags it with 85% confidence
+- finding: label "request_id" of metric "fixture_http_requests_total" looks unbounded: the "uuid" heuristic flags it with 95% confidence
+- finding: label "enqueued_at" of metric "fixture_queue_depth" looks unbounded: the "timestamp" heuristic flags it with 75% confidence
+- finding: label "job_id" of metric "fixture_queue_depth" looks unbounded: the "numeric-id" heuristic flags it with 63% confidence
+- total_max_series: the report has 487 series in total, more than the cap of 400
+
+WARNED
+- new_label: label "trace_id" of metric "fixture_cpu_seconds_total" is new: the baseline has the metric without it
+- new_label: label "enqueued_at" of metric "fixture_queue_depth" is new: the baseline has the metric without it
+- new_label: label "job_id" of metric "fixture_queue_depth" is new: the baseline has the metric without it
+
+WAIVED
+- finding: label "pod" of metric "fixture_cpu_seconds_total" looks unbounded: the "pod-suffix" heuristic flags it with 90% confidence (waiver: pods are bounded on this host)
+- new_label: label "pod" of metric "fixture_cpu_seconds_total" is new: the baseline has the metric without it (waiver: pods are bounded on this host)
+
+Pre-existing findings: 7 findings on labels that have findings in the baseline too; they were not judged.
+
+WAIVERS NOT APPLIED
+- expired 2026-01-01: metric "fixture_queue_depth", label "job_id" (accepted until the queue rewrite)
+
+RULES THAT MATCHED NO METRIC
+- "debug_*"

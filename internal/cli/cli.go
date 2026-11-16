@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ const (
 	// ExitIncomplete means --strict and a report, already written, with
 	// warnings or incomplete metrics.
 	ExitIncomplete = 3
+	// ExitViolation means a check, already written, found the budget
+	// violated.
+	ExitViolation = 4
 )
 
 // IO is the process environment a command runs in.
@@ -49,6 +53,37 @@ func (e usageError) Unwrap() error { return e.err }
 func usagef(format string, args ...any) error {
 	return usageError{err: fmt.Errorf(format, args...)}
 }
+
+// An error is printed with at most this many lines of at most this many
+// runes each: the JSON and YAML libraries echo the offending input, such as
+// a number literal of millions of digits.
+const (
+	maxErrorLines = 50
+	maxErrorRunes = 2_000
+)
+
+// printError writes an error, one "error: " line per line of it. Errors
+// can quote text received from a server or read from a file, so each line
+// is shortened before it is sanitized, and never reaches the terminal raw.
+func printError(w io.Writer, err error) {
+	lines := strings.Split(err.Error(), "\n")
+	shown, hidden := output.FirstRows(lines, maxErrorLines)
+	for _, line := range shown {
+		fmt.Fprintf(w, "error: %s\n", output.Sanitize(output.Truncate(line, maxErrorRunes)))
+	}
+	if hidden > 0 {
+		fmt.Fprintf(w, "error: … %s\n", output.Plural(uint64(hidden), "more line"))
+	}
+}
+
+// exitError fails a command, whose output has been written, with an exit
+// code of its own.
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e exitError) Error() string { return e.msg }
 
 // incompleteError fails a --strict run whose output has been written.
 type incompleteError struct{ warnings, incomplete uint64 }
@@ -73,14 +108,14 @@ func Execute(ctx context.Context, args []string, streams IO) int {
 	if err == nil {
 		return ExitOK
 	}
-	// Errors can quote text received from a server; never let it reach the
-	// terminal raw.
-	for line := range strings.SplitSeq(err.Error(), "\n") {
-		fmt.Fprintf(streams.Stderr, "error: %s\n", output.Sanitize(line))
-	}
+	printError(streams.Stderr, err)
 	var incomplete incompleteError
 	if errors.As(err, &incomplete) {
 		return ExitIncomplete
+	}
+	var exit exitError
+	if errors.As(err, &exit) {
+		return exit.code
 	}
 	var usage usageError
 	if errors.As(err, &usage) {
@@ -102,7 +137,12 @@ from the HTTP API of a Prometheus-compatible backend, or from OTLP JSON (a
 file such as the OpenTelemetry Collector's file exporter writes, or stdin).
 It reports per metric its series, and per label the distinct values, top
 values and entropy, with an estimated cost and the labels whose values look
-unbounded.`,
+unbounded.
+
+The reports can gate a pull request or guard production: diff compares two
+of them, such as those of the base and the head commit; check judges one
+against a budget file and exits with code 4 when the budget is violated;
+budget init writes a starter budget from a report.`,
 		Version:       buildinfo.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -115,8 +155,44 @@ unbounded.`,
 	root.SetVersionTemplate(fmt.Sprintf("cardinalityd %s (commit %s, built %s)\n",
 		buildinfo.Version, buildinfo.Commit, buildinfo.Date))
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err: err} })
-	root.AddCommand(newAnalyze(streams), newTop(streams), newFix(streams))
+	root.AddCommand(newAnalyze(streams), newTop(streams), newFix(streams), newDiff(streams), newCheck(streams), newBudget(streams))
 	return root
+}
+
+// defaultRows is how many entries of each list the table and Markdown
+// formats show: enough to act on, few enough for a log or a pull-request
+// comment. JSON has all of them.
+const defaultRows = 50
+
+// checkOutput refuses a --format the command does not offer and a negative
+// --limit.
+func checkOutput(format string, formats []string, rows int) error {
+	if !slices.Contains(formats, format) {
+		last := len(formats) - 1
+		return usagef("unknown --format %q: use %s or %s", format, strings.Join(formats[:last], ", "), formats[last])
+	}
+	if rows < 0 {
+		return usagef("--limit must not be negative")
+	}
+	return nil
+}
+
+// checkOneStdin refuses - (stdin) for both of two arguments, named by names.
+func checkOneStdin(a, b, names string) error {
+	if a == stdinArg && b == stdinArg {
+		return usagef("only one of %s can be - (stdin)", names)
+	}
+	return nil
+}
+
+// fileError reports that the file a command argument names could not be
+// read. It names the file once: an *fs.PathError would name it again.
+func fileError(what, path string, err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return fmt.Errorf("read %s %q: %w", what, path, err)
 }
 
 // printWarnings puts warnings where they are seen when stdout carries data

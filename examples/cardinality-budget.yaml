@@ -1,0 +1,40 @@
+version: 1
+
+pricing: selfhosted            # the provider the cost caps below are in; required with any cost cap
+
+defaults:                      # every metric; a rule below overrides the caps field by field
+  max_series: 10000            # per metric
+  max_label_values: 200        # distinct values per label
+  findings: deny               # deny | warn | allow
+  min_confidence: 0.5
+  new_metrics: allow           # relative to --baseline
+  new_labels: deny             # relative to --baseline
+  ignore_labels: [job, instance]   # labels no rule judges; * is a wildcard
+
+total:
+  max_series: 2000000
+  max_monthly_cost_usd: 500
+
+metrics:                       # first match wins
+  - match: "http_server_request_duration_seconds_*"
+    max_series: 50000
+    labels:
+      allowed: [method, route, status, le]   # any other label violates
+      max_values: { route: 300 }
+  - match: "debug_*"
+    ignore: true
+
+owners:                        # needs a report built with --teams
+  - owner: payments
+    max_series: 300000
+    max_monthly_cost_usd: 120
+
+growth:                        # relative to --baseline; sized for a production report
+  max_series_increase_percent: 10
+  max_series_increase: 5000
+
+waivers:                       # accept a finding or a new label; never lift a cap
+  - metric: http_requests_total
+    label: path
+    reason: "legacy route, tracked in OPS-123"
+    expires: 2027-03-01

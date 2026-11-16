@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/alexremn/cardinalityd/schema/diff.v1.schema.json",
+  "title": "cardinalityd diff",
+  "description": "Output of `cardinalityd diff --format json`: what changed from a base report to a head report (both schema/report.v1.schema.json). This schema is exact for the release that ships it: it lists every field that release emits and allows no others. A later release may add fields without changing schema_version and ships an updated schema, so validate a document against the schema of the release that produced it, and when only reading, ignore fields you do not know. Removing, renaming or retyping a field changes schema_version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "tool", "base", "head", "summary", "metrics", "findings_added", "findings_resolved", "warnings"],
+  "properties": {
+    "schema_version": {"const": "1", "description": "Version of this contract."},
+    "kind": {"const": "diff", "description": "Tells a diff result from a report, which has no kind."},
+    "tool": {
+      "type": "object",
+      "description": "The program that compared the reports.",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"const": "cardinalityd", "description": "Name of the program."},
+        "version": {"type": "string", "description": "Version of the program."}
+      }
+    },
+    "base": {"$ref": "#/$defs/side", "description": "The report the changes are measured from, such as one of the base commit of a pull request."},
+    "head": {"$ref": "#/$defs/side", "description": "The report the changes are measured to, such as one of the head commit of a pull request."},
+    "summary": {
+      "type": "object",
+      "description": "Counts of the changes. Every delta is head minus base.",
+      "additionalProperties": false,
+      "required": ["total_series_delta", "analyzed_series_delta", "estimated_monthly_cost_usd_delta", "metrics_added", "metrics_removed", "metrics_changed", "metrics_unchanged", "labels_added", "labels_removed", "findings_added", "findings_resolved"],
+      "properties": {
+        "total_series_delta": {"$ref": "#/$defs/delta", "description": "Change of summary.total_series of the reports."},
+        "analyzed_series_delta": {"$ref": "#/$defs/delta", "description": "Change of summary.analyzed_series of the reports."},
+        "estimated_monthly_cost_usd_delta": {"type": "number", "description": "Change of summary.estimated_monthly_cost_usd of the reports, rounded to four decimals. It compares different prices when the reports were priced differently; warnings then say so."},
+        "metrics_added": {"$ref": "#/$defs/count", "description": "Metrics only head has."},
+        "metrics_removed": {"$ref": "#/$defs/count", "description": "Metrics only base has."},
+        "metrics_changed": {"$ref": "#/$defs/count", "description": "Metrics both reports have whose series count or labels differ."},
+        "metrics_unchanged": {"$ref": "#/$defs/count", "description": "Metrics both reports have with the same series count and labels; they are not listed in metrics."},
+        "labels_added": {"$ref": "#/$defs/count", "description": "Labels that only head has, on metrics both reports have."},
+        "labels_removed": {"$ref": "#/$defs/count", "description": "Labels that only base has, on metrics both reports have."},
+        "findings_added": {"$ref": "#/$defs/count", "description": "Length of findings_added."},
+        "findings_resolved": {"$ref": "#/$defs/count", "description": "Length of findings_resolved."}
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "description": "The metrics that were added, removed or changed, matched by name. Ordered by the absolute change in series, largest first, then by name.",
+      "items": {"$ref": "#/$defs/metric"}
+    },
+    "findings_added": {
+      "type": "array",
+      "description": "Findings of head that base does not have, matched by metric, label and name. Ordered as a report orders its findings: by confidence, then distinct values, both highest first, then by metric, label and name.",
+      "items": {"$ref": "#/$defs/finding"}
+    },
+    "findings_resolved": {
+      "type": "array",
+      "description": "Findings of base that head does not have, including those of metrics head does not have. Ordered as findings_added.",
+      "items": {"$ref": "#/$defs/finding"}
+    },
+    "warnings": {"type": "array", "description": "What makes the comparison less exact than its numbers suggest, such as reports of different kinds of source or with incomplete metrics. Plain sentences in a fixed order.", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "delta": {"type": "integer", "description": "Head minus base, pinned at the limits of a 64-bit signed integer rather than wrapping around."},
+    "cost": {"type": "number", "minimum": 0},
+    "side": {
+      "type": "object",
+      "description": "Identifies one of the two reports, with its totals as the report states them.",
+      "additionalProperties": false,
+      "required": ["generated_at", "source", "total_series", "analyzed_series", "analyzed_metrics", "findings", "estimated_monthly_cost_usd"],
+      "properties": {
+        "generated_at": {"type": "string", "description": "generated_at of the report: RFC 3339, UTC."},
+        "source": {
+          "type": "object",
+          "description": "source of the report.",
+          "additionalProperties": false,
+          "required": ["type", "target"],
+          "properties": {
+            "type": {"type": "string", "description": "Kind of source the report read, as the report states it: scrape, prom-api or otlp in this version, and possibly another value in a report of a later one."},
+            "target": {"type": "string", "description": "Where the report's series were read from, without credentials or query string."},
+            "backend": {"type": "string", "description": "Detected implementation of an API source. Absent when the report has none."},
+            "backend_version": {"type": "string", "description": "Version of the backend. Absent when the report has none."}
+          }
+        },
+        "total_series": {"$ref": "#/$defs/count", "description": "summary.total_series of the report: every series its source knows about."},
+        "analyzed_series": {"$ref": "#/$defs/count", "description": "summary.analyzed_series of the report. Below total_series, a metric the report lacks may only have been outside the analysed part."},
+        "analyzed_metrics": {"$ref": "#/$defs/count", "description": "summary.analyzed_metrics of the report."},
+        "findings": {"$ref": "#/$defs/count", "description": "summary.findings of the report."},
+        "estimated_monthly_cost_usd": {"$ref": "#/$defs/cost", "description": "summary.estimated_monthly_cost_usd of the report."}
+      }
+    },
+    "metric": {
+      "type": "object",
+      "description": "A metric that was added, removed or changed.",
+      "additionalProperties": false,
+      "required": ["name", "status", "base_series", "head_series", "series_delta", "complete", "labels"],
+      "properties": {
+        "name": {"type": "string", "description": "Metric name."},
+        "status": {"enum": ["added", "removed", "changed"], "description": "added: only head has the metric. removed: only base has it. changed: both have it, and its series count or any of its labels differ."},
+        "base_series": {"$ref": "#/$defs/count", "description": "Series in base; 0 when added."},
+        "head_series": {"$ref": "#/$defs/count", "description": "Series in head; 0 when removed."},
+        "series_delta": {"$ref": "#/$defs/delta", "description": "head_series minus base_series."},
+        "complete": {"type": "boolean", "description": "False when the metric is incomplete in either report: the numbers then compare partial data."},
+        "labels": {
+          "type": "array",
+          "description": "The labels that were added, removed or changed, matched by name. An added metric lists all its labels as added, a removed one all as removed. Ordered by name.",
+          "items": {"$ref": "#/$defs/label"}
+        }
+      }
+    },
+    "label": {
+      "type": "object",
+      "description": "A label of a metric that was added, removed or changed.",
+      "additionalProperties": false,
+      "required": ["name", "status", "base_distinct_values", "head_distinct_values", "distinct_values_delta", "distinct_values_exact"],
+      "properties": {
+        "name": {"type": "string", "description": "Label name."},
+        "status": {"enum": ["added", "removed", "changed"], "description": "added: only head has the label. removed: only base has it. changed: both have it with different distinct value counts."},
+        "base_distinct_values": {"$ref": "#/$defs/count", "description": "Distinct values in base; 0 when added."},
+        "head_distinct_values": {"$ref": "#/$defs/count", "description": "Distinct values in head; 0 when removed."},
+        "distinct_values_delta": {"$ref": "#/$defs/delta", "description": "head_distinct_values minus base_distinct_values."},
+        "distinct_values_exact": {"type": "boolean", "description": "False when either count is an estimate."}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "description": "A finding, identified by metric, label and name, with its numbers from the report that has it.",
+      "additionalProperties": false,
+      "required": ["metric", "label", "name", "confidence", "distinct_values"],
+      "properties": {
+        "metric": {"type": "string", "description": "Metric name."},
+        "label": {"type": "string", "description": "Label name."},
+        "name": {"type": "string", "description": "Heuristic that flagged the label, as the report states it: uuid, hex-id, numeric-id, timestamp, ip-address, pod-suffix or path-with-id in this version, and possibly another name in a report of a later one."},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1, "description": "Confidence of the finding, from 0 to 1."},
+        "distinct_values": {"$ref": "#/$defs/count", "description": "Distinct values of the label."}
+      }
+    }
+  }
+}

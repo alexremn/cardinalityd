@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/alexremn/cardinalityd/schema/check.v1.schema.json",
+  "title": "cardinalityd check",
+  "description": "Output of `cardinalityd check --format json`: a report (schema/report.v1.schema.json), and optionally a baseline report, checked against a cardinality budget file. This schema is exact for the release that ships it: it lists every field that release emits and allows no others. A later release may add fields without changing schema_version and ships an updated schema, so validate a document against the schema of the release that produced it, and when only reading, ignore fields you do not know. Removing, renaming or retyping a field changes schema_version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "kind", "tool", "evaluated_at", "result", "budget", "report", "summary", "violations", "incomplete", "rules", "waivers", "skipped_rules", "warnings"],
+  "properties": {
+    "schema_version": {"const": "1", "description": "Version of this contract."},
+    "kind": {"const": "check", "description": "Tells a check result from a report, which has no kind."},
+    "tool": {
+      "type": "object",
+      "description": "The program that ran the check.",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": {"const": "cardinalityd", "description": "Name of the program."},
+        "version": {"type": "string", "description": "Version of the program."}
+      }
+    },
+    "evaluated_at": {"type": "string", "format": "date-time", "description": "When the check ran: RFC 3339, UTC. Waiver expiry is judged at this instant."},
+    "result": {"enum": ["pass", "fail"], "description": "fail exactly when summary.denied is above 0."},
+    "budget": {
+      "type": "object",
+      "description": "The budget file.",
+      "additionalProperties": false,
+      "required": ["file", "version"],
+      "properties": {
+        "file": {"type": "string", "description": "The path of the budget file as given on the command line."},
+        "version": {"const": 1, "description": "version of the budget file."}
+      }
+    },
+    "report": {"$ref": "#/$defs/report_ref", "description": "The report that was checked."},
+    "baseline": {"$ref": "#/$defs/report_ref", "description": "The report the rules relative to a baseline compared against. Absent without --baseline."},
+    "summary": {
+      "type": "object",
+      "description": "Counts of what the check found.",
+      "additionalProperties": false,
+      "required": ["metrics_checked", "metrics_ignored", "denied", "warned", "waived", "incomplete", "preexisting_findings", "unlisted_violations", "unlisted_incomplete"],
+      "properties": {
+        "metrics_checked": {"$ref": "#/$defs/count", "description": "Metrics of the report judged by the per-metric and per-label rules."},
+        "metrics_ignored": {"$ref": "#/$defs/count", "description": "Metrics of the report whose rule has ignore: true. They still count in the totals, the owners and the growth."},
+        "denied": {"$ref": "#/$defs/count", "description": "Violations of level deny that are not waived. These fail the check."},
+        "warned": {"$ref": "#/$defs/count", "description": "Violations of level warn that are not waived."},
+        "waived": {"$ref": "#/$defs/count", "description": "Violations a waiver accepts."},
+        "incomplete": {"$ref": "#/$defs/count", "description": "Entries of incomplete, with those it does not list (unlisted_incomplete)."},
+        "preexisting_findings": {"$ref": "#/$defs/count", "description": "Findings of the report on a label for which the baseline also has a finding. They are not violations."},
+        "unlisted_violations": {"$ref": "#/$defs/count", "description": "Violations that violations does not list: it lists at most 10,000. denied, warned and waived count them too. 0 unless the report breaks the budget in more than 10,000 places."},
+        "unlisted_incomplete": {"$ref": "#/$defs/count", "description": "Incomplete entries that incomplete does not list: it lists at most 10,000. incomplete counts them too."}
+      }
+    },
+    "violations": {
+      "type": "array",
+      "description": "At most 10,000 violations, the first in this order: not waived before waived, then deny before warn, then by rule in the order of the rule enum, then by metric, label, owner and finding, then in the order they were found. summary.unlisted_violations counts the others.",
+      "items": {"$ref": "#/$defs/violation"}
+    },
+    "incomplete": {
+      "type": "array",
+      "description": "What the check could not judge. These entries do not fail the check; --strict turns them into exit code 3. At most 10,000 entries, the first in this order: the coverage entry first, then by kind, metric, label and rule. summary.unlisted_incomplete counts the others.",
+      "items": {"$ref": "#/$defs/incomplete"}
+    },
+    "rules": {
+      "type": "array",
+      "description": "The metrics rules of the budget, in file order, with the metrics of the report each governs. A rule that governs none is shown with matched 0, which is how a typo in match becomes visible.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["match", "matched"],
+        "properties": {
+          "match": {"type": "string", "description": "match of the rule."},
+          "matched": {"$ref": "#/$defs/count", "description": "Metrics of the report whose first matching rule this is."}
+        }
+      }
+    },
+    "waivers": {
+      "type": "array",
+      "description": "The waivers of the budget, in file order.",
+      "items": {"$ref": "#/$defs/waiver"}
+    },
+    "skipped_rules": {
+      "type": "array",
+      "description": "Without a baseline, the rules relative to a baseline that the budget switches on and that were therefore skipped. Empty with a baseline.",
+      "items": {"enum": ["new_metric", "new_label", "growth_max_series_increase", "growth_max_series_increase_percent"]}
+    },
+    "warnings": {"type": "array", "description": "What makes the check less certain than its verdict suggests, such as warnings of the reports or owners of the budget the report lacks. Plain sentences in a fixed order.", "items": {"type": "string"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "rule": {
+      "enum": ["max_series", "max_label_values", "label_not_allowed", "finding", "new_metric", "new_label", "total_max_series", "total_max_monthly_cost_usd", "owner_max_series", "owner_max_monthly_cost_usd", "growth_max_series_increase", "growth_max_series_increase_percent"],
+      "description": "Identifier of a rule of the budget."
+    },
+    "report_ref": {
+      "type": "object",
+      "description": "Identifies a report, with its totals as the report states them.",
+      "additionalProperties": false,
+      "required": ["generated_at", "source", "total_series", "analyzed_series", "analyzed_metrics"],
+      "properties": {
+        "generated_at": {"type": "string", "description": "generated_at of the report: RFC 3339, UTC."},
+        "source": {
+          "type": "object",
+          "description": "source of the report.",
+          "additionalProperties": false,
+          "required": ["type", "target"],
+          "properties": {
+            "type": {"type": "string", "description": "Kind of source the report read: scrape, prom-api or otlp in this release. Copied from the report, which may come from a later release with other kinds."},
+            "target": {"type": "string", "description": "Where the report's series were read from, without credentials or query string."},
+            "backend": {"type": "string", "description": "Detected implementation of an API source. Absent when the report has none."},
+            "backend_version": {"type": "string", "description": "Version of the backend. Absent when the report has none."}
+          }
+        },
+        "total_series": {"$ref": "#/$defs/count", "description": "summary.total_series of the report: every series its source knows about."},
+        "analyzed_series": {"$ref": "#/$defs/count", "description": "summary.analyzed_series of the report. Below total_series, the report covers only part of its source."},
+        "analyzed_metrics": {"$ref": "#/$defs/count", "description": "summary.analyzed_metrics of the report."}
+      }
+    },
+    "violation": {
+      "type": "object",
+      "description": "A rule of the budget the report breaks.",
+      "additionalProperties": false,
+      "required": ["rule", "level", "message", "waived"],
+      "properties": {
+        "rule": {"$ref": "#/$defs/rule"},
+        "level": {"enum": ["deny", "warn"], "description": "deny fails the check unless waived; warn is reported and passes."},
+        "metric": {"type": "string", "description": "Metric name. Absent for the total, owner and growth rules."},
+        "label": {"type": "string", "description": "Label name, for the rules on a label: max_label_values, label_not_allowed, finding and new_label."},
+        "owner": {"type": "string", "description": "Owner, for owner_max_series and owner_max_monthly_cost_usd."},
+        "finding": {"type": "string", "description": "Heuristic that flagged the label, for the rule finding only: uuid, hex-id, numeric-id, timestamp, ip-address, pod-suffix or path-with-id in this release. Copied from the report, which may come from a later release with other heuristics."},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1, "description": "Confidence of the finding, for the rule finding only, as the report states it."},
+        "actual": {"type": "number", "minimum": 0, "description": "The value that broke a cap, in the rule's unit: series, distinct values, dollars a month, or percent for growth_max_series_increase_percent. For the cap rules only, and absent for growth_max_series_increase_percent when the baseline had no series."},
+        "limit": {"type": "number", "minimum": 0, "description": "The cap, in the same unit as actual. For the cap rules only."},
+        "message": {"type": "string", "description": "One sentence that describes the violation on its own. Names longer than 120 characters are shortened in it; metric, label and owner carry them whole."},
+        "waived": {"type": "boolean", "description": "True when a waiver accepts the violation; it then does not count against the check."},
+        "waiver_reason": {"type": "string", "description": "reason of the waiver that accepts the violation. Absent when not waived."}
+      }
+    },
+    "incomplete": {
+      "type": "object",
+      "description": "Something the check could not judge.",
+      "additionalProperties": false,
+      "required": ["kind", "message"],
+      "properties": {
+        "kind": {"enum": ["metric", "coverage", "baseline"], "description": "metric: a metric was only partly analysed, so its caps and findings were judged on part of it. coverage: the report analysed only part of its source's series, so metrics outside it were not checked. baseline: a new metric or label that the baseline cannot confirm as new, because the baseline analysed only part of its series or of the metric."},
+        "rule": {"enum": ["new_metric", "new_label"], "description": "For kind baseline: the rule that could not be judged."},
+        "metric": {"type": "string", "description": "Metric name. Absent for kind coverage."},
+        "label": {"type": "string", "description": "Label name, for a new_label of kind baseline."},
+        "message": {"type": "string", "description": "One sentence that says what could not be judged and why."}
+      }
+    },
+    "waiver": {
+      "type": "object",
+      "description": "A waiver of the budget and what it matched.",
+      "additionalProperties": false,
+      "required": ["metric", "reason", "status", "matched"],
+      "properties": {
+        "metric": {"type": "string", "description": "Exact metric name the waiver is for."},
+        "label": {"type": "string", "description": "Exact label name. With a label, the waiver accepts finding, new_label and label_not_allowed on that label; without, new_metric on the metric."},
+        "reason": {"type": "string", "description": "reason of the waiver."},
+        "expires": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "The last day the waiver applies, in UTC: YYYY-MM-DD. Absent when it does not expire."},
+        "status": {"enum": ["applied", "unused", "expired"], "description": "expired: past its date, so it no longer applies. applied: not expired, and matched is above 0. unused: not expired, and matched is 0. Neither unused nor expired waivers fail the check."},
+        "matched": {"$ref": "#/$defs/count", "description": "Violations and pre-existing findings the waiver matches, whether or not an earlier waiver already accepts them; for an expired waiver, what it would match. A pre-existing finding is no violation, but its waiver is what lets a run without a baseline pass, so it counts here."}
+      }
+    }
+  }
+}

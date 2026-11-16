@@ -1,0 +1,278 @@
+{
+  "schema_version": "1",
+  "kind": "check",
+  "tool": {
+    "name": "cardinalityd",
+    "version": "dev"
+  },
+  "evaluated_at": "2026-11-14T12:00:00Z",
+  "result": "fail",
+  "budget": {
+    "file": "testdata/check.budget.yaml",
+    "version": 1
+  },
+  "report": {
+    "generated_at": "2026-11-14T12:00:00Z",
+    "source": {
+      "type": "scrape",
+      "target": "stdin"
+    },
+    "total_series": 487,
+    "analyzed_series": 487,
+    "analyzed_metrics": 14
+  },
+  "baseline": {
+    "generated_at": "2026-11-14T12:00:00Z",
+    "source": {
+      "type": "scrape",
+      "target": "stdin"
+    },
+    "total_series": 487,
+    "analyzed_series": 487,
+    "analyzed_metrics": 14
+  },
+  "summary": {
+    "metrics_checked": 14,
+    "metrics_ignored": 0,
+    "denied": 15,
+    "warned": 3,
+    "waived": 2,
+    "incomplete": 0,
+    "preexisting_findings": 7,
+    "unlisted_violations": 0,
+    "unlisted_incomplete": 0
+  },
+  "violations": [
+    {
+      "rule": "max_label_values",
+      "level": "deny",
+      "metric": "fixture_cpu_seconds_total",
+      "label": "pod",
+      "actual": 64,
+      "limit": 50,
+      "message": "label \"pod\" of metric \"fixture_cpu_seconds_total\" has 64 distinct values, more than the cap of 50",
+      "waived": false
+    },
+    {
+      "rule": "max_label_values",
+      "level": "deny",
+      "metric": "fixture_cpu_seconds_total",
+      "label": "trace_id",
+      "actual": 64,
+      "limit": 50,
+      "message": "label \"trace_id\" of metric \"fixture_cpu_seconds_total\" has 64 distinct values, more than the cap of 50",
+      "waived": false
+    },
+    {
+      "rule": "max_label_values",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "client_ip",
+      "actual": 120,
+      "limit": 50,
+      "message": "label \"client_ip\" of metric \"fixture_http_requests_total\" has 120 distinct values, more than the cap of 50",
+      "waived": false
+    },
+    {
+      "rule": "max_label_values",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "path",
+      "actual": 120,
+      "limit": 50,
+      "message": "label \"path\" of metric \"fixture_http_requests_total\" has 120 distinct values, more than the cap of 50",
+      "waived": false
+    },
+    {
+      "rule": "max_label_values",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "request_id",
+      "actual": 120,
+      "limit": 50,
+      "message": "label \"request_id\" of metric \"fixture_http_requests_total\" has 120 distinct values, more than the cap of 50",
+      "waived": false
+    },
+    {
+      "rule": "label_not_allowed",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "client_ip",
+      "message": "label \"client_ip\" of metric \"fixture_http_requests_total\" is not one of the labels the rule \"fixture_http_requests_total\" allows",
+      "waived": false
+    },
+    {
+      "rule": "label_not_allowed",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "path",
+      "message": "label \"path\" of metric \"fixture_http_requests_total\" is not one of the labels the rule \"fixture_http_requests_total\" allows",
+      "waived": false
+    },
+    {
+      "rule": "label_not_allowed",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "request_id",
+      "message": "label \"request_id\" of metric \"fixture_http_requests_total\" is not one of the labels the rule \"fixture_http_requests_total\" allows",
+      "waived": false
+    },
+    {
+      "rule": "finding",
+      "level": "deny",
+      "metric": "fixture_cpu_seconds_total",
+      "label": "trace_id",
+      "finding": "hex-id",
+      "confidence": 0.85,
+      "message": "label \"trace_id\" of metric \"fixture_cpu_seconds_total\" looks unbounded: the \"hex-id\" heuristic flags it with 85% confidence",
+      "waived": false
+    },
+    {
+      "rule": "finding",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "client_ip",
+      "finding": "ip-address",
+      "confidence": 0.85,
+      "message": "label \"client_ip\" of metric \"fixture_http_requests_total\" looks unbounded: the \"ip-address\" heuristic flags it with 85% confidence",
+      "waived": false
+    },
+    {
+      "rule": "finding",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "path",
+      "finding": "path-with-id",
+      "confidence": 0.85,
+      "message": "label \"path\" of metric \"fixture_http_requests_total\" looks unbounded: the \"path-with-id\" heuristic flags it with 85% confidence",
+      "waived": false
+    },
+    {
+      "rule": "finding",
+      "level": "deny",
+      "metric": "fixture_http_requests_total",
+      "label": "request_id",
+      "finding": "uuid",
+      "confidence": 0.95,
+      "message": "label \"request_id\" of metric \"fixture_http_requests_total\" looks unbounded: the \"uuid\" heuristic flags it with 95% confidence",
+      "waived": false
+    },
+    {
+      "rule": "finding",
+      "level": "deny",
+      "metric": "fixture_queue_depth",
+      "label": "enqueued_at",
+      "finding": "timestamp",
+      "confidence": 0.75,
+      "message": "label \"enqueued_at\" of metric \"fixture_queue_depth\" looks unbounded: the \"timestamp\" heuristic flags it with 75% confidence",
+      "waived": false
+    },
+    {
+      "rule": "finding",
+      "level": "deny",
+      "metric": "fixture_queue_depth",
+      "label": "job_id",
+      "finding": "numeric-id",
+      "confidence": 0.63,
+      "message": "label \"job_id\" of metric \"fixture_queue_depth\" looks unbounded: the \"numeric-id\" heuristic flags it with 63% confidence",
+      "waived": false
+    },
+    {
+      "rule": "total_max_series",
+      "level": "deny",
+      "actual": 487,
+      "limit": 400,
+      "message": "the report has 487 series in total, more than the cap of 400",
+      "waived": false
+    },
+    {
+      "rule": "new_label",
+      "level": "warn",
+      "metric": "fixture_cpu_seconds_total",
+      "label": "trace_id",
+      "message": "label \"trace_id\" of metric \"fixture_cpu_seconds_total\" is new: the baseline has the metric without it",
+      "waived": false
+    },
+    {
+      "rule": "new_label",
+      "level": "warn",
+      "metric": "fixture_queue_depth",
+      "label": "enqueued_at",
+      "message": "label \"enqueued_at\" of metric \"fixture_queue_depth\" is new: the baseline has the metric without it",
+      "waived": false
+    },
+    {
+      "rule": "new_label",
+      "level": "warn",
+      "metric": "fixture_queue_depth",
+      "label": "job_id",
+      "message": "label \"job_id\" of metric \"fixture_queue_depth\" is new: the baseline has the metric without it",
+      "waived": false
+    },
+    {
+      "rule": "finding",
+      "level": "deny",
+      "metric": "fixture_cpu_seconds_total",
+      "label": "pod",
+      "finding": "pod-suffix",
+      "confidence": 0.9,
+      "message": "label \"pod\" of metric \"fixture_cpu_seconds_total\" looks unbounded: the \"pod-suffix\" heuristic flags it with 90% confidence",
+      "waived": true,
+      "waiver_reason": "pods are bounded on this host"
+    },
+    {
+      "rule": "new_label",
+      "level": "warn",
+      "metric": "fixture_cpu_seconds_total",
+      "label": "pod",
+      "message": "label \"pod\" of metric \"fixture_cpu_seconds_total\" is new: the baseline has the metric without it",
+      "waived": true,
+      "waiver_reason": "pods are bounded on this host"
+    }
+  ],
+  "incomplete": [],
+  "rules": [
+    {
+      "match": "fixture_request_duration_seconds_*",
+      "matched": 3
+    },
+    {
+      "match": "fixture_http_requests_total",
+      "matched": 1
+    },
+    {
+      "match": "fixture_*_total",
+      "matched": 7
+    },
+    {
+      "match": "debug_*",
+      "matched": 0
+    }
+  ],
+  "waivers": [
+    {
+      "metric": "fixture_uuid_requests_total",
+      "label": "request_id",
+      "reason": "known, tracked in OPS-1",
+      "status": "applied",
+      "matched": 1
+    },
+    {
+      "metric": "fixture_queue_depth",
+      "label": "job_id",
+      "reason": "accepted until the queue rewrite",
+      "expires": "2026-01-01",
+      "status": "expired",
+      "matched": 2
+    },
+    {
+      "metric": "fixture_cpu_seconds_total",
+      "label": "pod",
+      "reason": "pods are bounded on this host",
+      "status": "applied",
+      "matched": 2
+    }
+  ],
+  "skipped_rules": [],
+  "warnings": []
+}

@@ -1,0 +1,39 @@
+# The budget of the check golden files: against the mutated fixture it makes
+# caps, the allowed list, findings and new labels fire, at deny and at warn,
+# with a waiver that applies, one that is unused and one that expired.
+version: 1
+
+defaults:
+  max_series: 100
+  max_label_values: 50
+  findings: deny
+  new_metrics: deny
+  new_labels: warn
+  ignore_labels: [le]
+
+total:
+  max_series: 400
+
+metrics:
+  - match: "fixture_request_duration_seconds_*"
+    max_series: 100
+  - match: fixture_http_requests_total
+    max_series: 150
+    labels:
+      allowed: [code, handler, method]
+  - match: "fixture_*_total"
+    max_series: 80
+  - match: "debug_*"
+    ignore: true
+
+waivers:
+  - metric: fixture_uuid_requests_total
+    label: request_id
+    reason: "known, tracked in OPS-1"
+  - metric: fixture_queue_depth
+    label: job_id
+    reason: "accepted until the queue rewrite"
+    expires: 2026-01-01
+  - metric: fixture_cpu_seconds_total
+    label: pod
+    reason: "pods are bounded on this host"

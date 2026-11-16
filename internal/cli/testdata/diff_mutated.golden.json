@@ -1,0 +1,186 @@
+{
+  "schema_version": "1",
+  "kind": "diff",
+  "tool": {
+    "name": "cardinalityd",
+    "version": "dev"
+  },
+  "base": {
+    "generated_at": "2026-11-14T12:00:00Z",
+    "source": {
+      "type": "scrape",
+      "target": "stdin"
+    },
+    "total_series": 487,
+    "analyzed_series": 487,
+    "analyzed_metrics": 14,
+    "findings": 7,
+    "estimated_monthly_cost_usd": 0.0326
+  },
+  "head": {
+    "generated_at": "2026-11-14T12:00:00Z",
+    "source": {
+      "type": "scrape",
+      "target": "stdin"
+    },
+    "total_series": 487,
+    "analyzed_series": 487,
+    "analyzed_metrics": 14,
+    "findings": 14,
+    "estimated_monthly_cost_usd": 0.0326
+  },
+  "summary": {
+    "total_series_delta": 0,
+    "analyzed_series_delta": 0,
+    "estimated_monthly_cost_usd_delta": 0,
+    "metrics_added": 0,
+    "metrics_removed": 0,
+    "metrics_changed": 3,
+    "metrics_unchanged": 11,
+    "labels_added": 7,
+    "labels_removed": 0,
+    "findings_added": 7,
+    "findings_resolved": 0
+  },
+  "metrics": [
+    {
+      "name": "fixture_cpu_seconds_total",
+      "status": "changed",
+      "base_series": 64,
+      "head_series": 64,
+      "series_delta": 0,
+      "complete": true,
+      "labels": [
+        {
+          "name": "pod",
+          "status": "added",
+          "base_distinct_values": 0,
+          "head_distinct_values": 64,
+          "distinct_values_delta": 64,
+          "distinct_values_exact": true
+        },
+        {
+          "name": "trace_id",
+          "status": "added",
+          "base_distinct_values": 0,
+          "head_distinct_values": 64,
+          "distinct_values_delta": 64,
+          "distinct_values_exact": true
+        }
+      ]
+    },
+    {
+      "name": "fixture_http_requests_total",
+      "status": "changed",
+      "base_series": 120,
+      "head_series": 120,
+      "series_delta": 0,
+      "complete": true,
+      "labels": [
+        {
+          "name": "client_ip",
+          "status": "added",
+          "base_distinct_values": 0,
+          "head_distinct_values": 120,
+          "distinct_values_delta": 120,
+          "distinct_values_exact": true
+        },
+        {
+          "name": "path",
+          "status": "added",
+          "base_distinct_values": 0,
+          "head_distinct_values": 120,
+          "distinct_values_delta": 120,
+          "distinct_values_exact": true
+        },
+        {
+          "name": "request_id",
+          "status": "added",
+          "base_distinct_values": 0,
+          "head_distinct_values": 120,
+          "distinct_values_delta": 120,
+          "distinct_values_exact": true
+        }
+      ]
+    },
+    {
+      "name": "fixture_queue_depth",
+      "status": "changed",
+      "base_series": 8,
+      "head_series": 8,
+      "series_delta": 0,
+      "complete": true,
+      "labels": [
+        {
+          "name": "enqueued_at",
+          "status": "added",
+          "base_distinct_values": 0,
+          "head_distinct_values": 8,
+          "distinct_values_delta": 8,
+          "distinct_values_exact": true
+        },
+        {
+          "name": "job_id",
+          "status": "added",
+          "base_distinct_values": 0,
+          "head_distinct_values": 8,
+          "distinct_values_delta": 8,
+          "distinct_values_exact": true
+        }
+      ]
+    }
+  ],
+  "findings_added": [
+    {
+      "metric": "fixture_http_requests_total",
+      "label": "request_id",
+      "name": "uuid",
+      "confidence": 0.95,
+      "distinct_values": 120
+    },
+    {
+      "metric": "fixture_cpu_seconds_total",
+      "label": "pod",
+      "name": "pod-suffix",
+      "confidence": 0.9,
+      "distinct_values": 64
+    },
+    {
+      "metric": "fixture_http_requests_total",
+      "label": "client_ip",
+      "name": "ip-address",
+      "confidence": 0.85,
+      "distinct_values": 120
+    },
+    {
+      "metric": "fixture_http_requests_total",
+      "label": "path",
+      "name": "path-with-id",
+      "confidence": 0.85,
+      "distinct_values": 120
+    },
+    {
+      "metric": "fixture_cpu_seconds_total",
+      "label": "trace_id",
+      "name": "hex-id",
+      "confidence": 0.85,
+      "distinct_values": 64
+    },
+    {
+      "metric": "fixture_queue_depth",
+      "label": "enqueued_at",
+      "name": "timestamp",
+      "confidence": 0.75,
+      "distinct_values": 8
+    },
+    {
+      "metric": "fixture_queue_depth",
+      "label": "job_id",
+      "name": "numeric-id",
+      "confidence": 0.63,
+      "distinct_values": 8
+    }
+  ],
+  "findings_resolved": [],
+  "warnings": []
+}
