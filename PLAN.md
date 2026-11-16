@@ -2,15 +2,18 @@
 
 Status: **Phase 1 delivered, then extended** with `--strict`, metric types,
 an OTLP source, Thanos, Mimir and Cortex, and a release pipeline (section 7).
-Phase 2 is proposed in PLAN-PHASE2.md. The kickoff prompt asked to stop here
-for an OK; the owner's instruction for this run was to proceed autonomously,
+**Phase 2 (cardinality budgets as code: `diff`, `check`, `budget init` and
+a GitHub Action) was approved on 2026-11-16 and is implemented**; its plan
+and what changed from it are in PLAN-PHASE2.md. The kickoff prompt asked to
+stop here for an OK; the owner's instruction for this run was to proceed autonomously,
 so every open question below carries the default that was taken. Each
 default is cheap to reverse; none of them is baked into the JSON contract
 except where stated.
 
 This document is the plan as written before coding, kept for its reasoning.
 Where the implementation moved on, section 7 says how; the README,
-ARCHITECTURE.md and docs/API_CALLS.md describe the tool as it is.
+ARCHITECTURE.md, docs/API_CALLS.md and docs/BUDGET.md describe the tool as
+it is.
 
 ## 1. Scope
 
@@ -346,3 +349,19 @@ or a review finding:
   repository grows), pushes a multi-platform
   distroless image to ghcr.io (`make image`) and creates the GitHub release.
   It refuses a tag that is not on `main` and will not overwrite a release.
+- **Phase 2: budgets as code.** Section 1 left a diff, a budget file and a
+  GitHub Action out of Phase 1; PLAN-PHASE2.md planned them and they are
+  implemented, not yet released (v0.2.0 will be the first release with
+  them). `diff` compares two reports, `check` judges a report against a
+  budget file and exits 4 when it is violated, `budget init` writes a
+  starter budget, and two composite actions install the binary and run the
+  check (docs/BUDGET.md). What it changed in Phase 1's parts:
+  `report.Read` reads a report back within fixed limits (64 MiB, 8 MiB per
+  top-level element, 5,000,000 array elements); the report gained
+  `summary.total_estimated_monthly_cost_usd` within schema version 1; every
+  text output, including `fix`'s YAML, neutralises what the GitHub Actions
+  runner would read as a workflow command; the ownership file's pattern
+  matcher moved to `internal/glob` and the strict YAML decoding of the
+  ownership and price files to `internal/strictyaml`, so a `--prices` file
+  now refuses YAML aliases as an ownership file does; and the fixture
+  generator gained `-mutate`. No dependency was added.

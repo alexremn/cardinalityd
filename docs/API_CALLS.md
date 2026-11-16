@@ -570,3 +570,47 @@ No request at all: the target is a file or stdin, and a URL is refused as a
 usage error. The HTTP flags (`--timeout`, the credential options,
 `--header`, the TLS options) have no effect and are reported as warnings
 when given on the command line (not when they come from `--config`).
+
+## `diff`, `check` and `budget init`
+
+No request at all. They read local files (reports, and for `check` a budget
+file) and stdin, and write to stdout and stderr; they take none of the HTTP
+flags.
+
+## The GitHub Action
+
+The Action is not the binary: its bash scripts call the GitHub API through
+the `gh` CLI, with the action's `token` input as `GH_TOKEN` (and as
+`GH_ENTERPRISE_TOKEN`), always on the GitHub instance the runner serves:
+`gh` is pointed at the host of the `github.server_url` context, which the
+action passes to its scripts as `CARDINALITYD_SERVER_URL` and which must
+be an `https://` address. The job's `GITHUB_SERVER_URL` variable is not
+read: a step of the job can change its environment, not the context.
+These are all the calls they make
+([docs/BUDGET.md](BUDGET.md#the-github-action)):
+
+- **Install** (`action/install.sh`, the setup action and the check action):
+  one `gh release download <version> --repo <owner/name> --pattern
+  cardinalityd_<X.Y.Z>_<os>_<arch>.tar.gz --pattern checksums.txt --dir
+  <new temporary directory>`, which fetches the release with that tag and
+  downloads those two assets. It is skipped when a binary of that version
+  was already installed and verified in the job, and in the check action
+  when `binary` is given. The downloaded binary is then run once with
+  `--version`, without either token variable in its environment.
+- **Check** (`action/check.sh`): none. It runs `cardinalityd check` three
+  times on local files.
+- **Comment** (`action/comment.sh`, only with `comment: 'true'` and in a
+  run for a pull request):
+  1. `GET /repos/<owner>/<repo>/issues/<number>/comments?per_page=100`,
+     every page of it (`gh api --paginate`), to find the first comment
+     whose body starts with `<!-- cardinalityd-budget-check -->`;
+  2. then either `PATCH /repos/<owner>/<repo>/issues/comments/<id>` of that
+     comment, or, when there is none, `POST
+     /repos/<owner>/<repo>/issues/<number>/comments`, each with the body
+     read from a file.
+
+  A failure of any of them is a warning, and the step passes.
+
+The example workflows add the calls of the commands they run, such as
+`cardinalityd analyze --source prom-api` in the nightly guard, which are
+the calls listed above.

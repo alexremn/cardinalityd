@@ -11,6 +11,9 @@ they cost — in one command, against any Prometheus-compatible backend.
   See [docs/API_CALLS.md](docs/API_CALLS.md).
 - **Says what to do.** Flags labels whose values look like IDs, timestamps,
   IPs or raw request paths, and prints the relabel configuration to fix them.
+- **Budgets as code.** A budget file in the repository, and `check` fails a
+  pull request that adds an unbounded label or a nightly job when
+  production leaves its caps. See [docs/BUDGET.md](docs/BUDGET.md).
 - **One static binary.** No CGO, no database, no agent.
 
 ## Install
@@ -32,6 +35,11 @@ tar -xzf cardinalityd_${VERSION}_linux_amd64.tar.gz
 Each archive holds `cardinalityd` (`cardinalityd.exe` on Windows),
 `LICENSE`, `NOTICE` and `README.md`. The archives are reproducible: `make
 dist VERSION=vX.Y.Z` on the same commit gives byte-identical files.
+
+In GitHub Actions, the action `alexremn/cardinalityd/setup` downloads the
+archive of a release for the runner and checks its SHA-256 against
+`checksums.txt` before it installs it, from v0.2.0
+([docs/BUDGET.md](docs/BUDGET.md#the-github-action)).
 
 ### Container image
 
@@ -186,11 +194,25 @@ the instrumentation, and the output says so first. Relabel rules are
 Prometheus configuration, so `fix` does not take `--source otlp`
 ([why](#opentelemetry-otlp)).
 
+### `diff`, `check` and `budget init` — budgets as code
+
+They work on the JSON reports of `analyze`, and `check` also on a budget
+file; none of them reads anything else or sends a request. `diff`
+shows what changed between two reports; `check` judges a report against a
+budget file, and against a baseline report, and exits with code 4 when the
+budget is violated; `budget init` writes a starter budget from a report.
+See [Cardinality budgets](#cardinality-budgets) below and the reference,
+[docs/BUDGET.md](docs/BUDGET.md).
+
 ### JSON
 
 `--format json` on `analyze` and `top` writes the full report. Its shape is
 a versioned public contract:
-[schema/report.v1.schema.json](schema/report.v1.schema.json).
+[schema/report.v1.schema.json](schema/report.v1.schema.json). The results
+of `diff --format json` and `check --format json` are contracts of their
+own, [schema/diff.v1.schema.json](schema/diff.v1.schema.json) and
+[schema/check.v1.schema.json](schema/check.v1.schema.json); they carry a
+`kind` (`diff`, `check`) that a report does not have.
 
 ```sh
 cardinalityd analyze --source scrape --target http://app:8080/metrics --format json \
@@ -200,7 +222,11 @@ cardinalityd analyze --source scrape --target http://app:8080/metrics --format j
 - Fields may be added within `schema_version` 1; ignore the ones you do not
   know. The schema is exact for the release it ships with, so validate a
   document against that release's schema. Removing or renaming a field
-  changes the version.
+  changes the version. The same holds for the three schemas.
+- `summary.total_estimated_monthly_cost_usd`, added after v0.1.0, is the
+  estimated cost of `total_series`, where `estimated_monthly_cost_usd` is
+  that of the analysed series. Reports of v0.1.0 lack it and are still
+  valid documents of version 1.
 - Every finding carries its `suggested_fix`, including the relabel rules
   `fix` prints (`options`, an empty array with `--source otlp`).
 - A metric's `type` (`counter`, `gauge`, `histogram`, `gaugehistogram`,
@@ -216,6 +242,83 @@ cardinalityd analyze --source scrape --target http://app:8080/metrics --format j
   lists everything that makes the report less than it appears; with JSON on
   stdout they are also printed to stderr.
 - Label values longer than 256 bytes are abbreviated to a prefix and a hash.
+
+## Cardinality budgets
+
+A budget file in the repository says how large the metrics may be and
+which changes need a review. In a pull request, CI captures a report of the
+base commit and one of the head, the same way, and `check` judges the head
+against the budget and the base. CI traffic is synthetic, so the gate looks
+for new findings, new labels and new metrics rather than for size. The
+budget of the demo fixture,
+[demo/cardinality-budget.yaml](demo/cardinality-budget.yaml):
+
+```yaml
+version: 1
+
+defaults:
+  # Sized above the largest fixture make e2e serves (E2E_SCALE up to 20,000
+  # series per exploding metric), so that an unchanged capture passes at any
+  # documented scale; what fails a pull request here is what it adds.
+  max_series: 25000
+  max_label_values: 25000
+  findings: deny       # with a baseline, only findings the baseline does not have
+  new_metrics: deny
+  new_labels: deny
+```
+
+The three commands:
+
+```sh
+cardinalityd budget init --report base.json > cardinality-budget.yaml   # a starter budget to review
+cardinalityd diff base.json head.json                                   # what changed
+cardinalityd check --budget cardinality-budget.yaml --report head.json --baseline base.json
+```
+
+`make gate` runs the gate on the demo fixture: an unchanged head passes,
+and a head in which three metrics gained seven unbounded labels fails:
+
+```
+$ cardinalityd check --budget demo/cardinality-budget.yaml --report bin/gate/mutated.json --baseline bin/gate/base.json --limit 4
+FAIL: 14 denied, 0 warned, 0 waived, 0 incomplete
+
+Budget:   demo/cardinality-budget.yaml (version 1)
+Report:   scrape bin/gate/mutated.prom, generated 2026-11-16T16:30:34Z: 1,677 of 1,677 series analysed in 14 metrics
+Baseline: scrape bin/gate/base.prom, generated 2026-11-16T16:30:34Z: 1,677 of 1,677 series analysed in 14 metrics
+
+VIOLATIONS
+- finding: label "pod" of metric "fixture_cpu_seconds_total" looks unbounded: the "pod-suffix" heuristic flags it with 90% confidence
+- finding: label "trace_id" of metric "fixture_cpu_seconds_total" looks unbounded: the "hex-id" heuristic flags it with 85% confidence
+- finding: label "client_ip" of metric "fixture_http_requests_total" looks unbounded: the "ip-address" heuristic flags it with 85% confidence
+- finding: label "path" of metric "fixture_http_requests_total" looks unbounded: the "path-with-id" heuristic flags it with 85% confidence
+… 10 more violations not shown; `--format json` has all of them
+
+Pre-existing findings: 7 findings on labels that have findings in the baseline too; they were not judged.
+error: the budget is violated: 14 denied violations
+```
+
+The exit code is 4. Each new label is reported twice, as a finding the
+base does not have and as a new label; the findings the base has too are
+counted and not judged. `--format markdown` writes the same for a job
+summary or a pull-request comment, `--format github` as annotations of the
+pull request, `--format json` as a document of its own schema.
+
+In GitHub Actions, from v0.2.0, the first release with `check`:
+
+```yaml
+- uses: alexremn/cardinalityd/setup@v0.2.0      # puts cardinalityd on PATH
+# ... capture base.json and head.json with cardinalityd analyze ...
+- uses: alexremn/cardinalityd@v0.2.0
+  with:
+    budget: head/cardinality-budget.yaml
+    report: head.json
+    baseline: base.json
+```
+
+[examples/](examples/) has the whole pull-request gate and a nightly guard
+of production (`analyze --source prom-api`, then `check --no-baseline`),
+and [docs/BUDGET.md](docs/BUDGET.md) every key of the budget file, every
+rule, the exit codes, the formats, the Action and the known limits.
 
 ## What gets flagged
 
@@ -266,7 +369,8 @@ Prices live in a versioned data file
 ([internal/pricing/data/prices.yaml](internal/pricing/data/prices.yaml)),
 not in code. They are list prices and stated assumptions, with the date they
 were checked; allotments, commitments and discounts are not modelled. Copy
-the file, put in your own numbers and pass it with `--prices`.
+the file, put in your own numbers and pass it with `--prices`. Like the
+ownership and budget files, it must not use YAML aliases.
 
 ## Ownership
 
@@ -286,7 +390,9 @@ rules:
 ```
 
 A rule that names a label none of the analysed metrics has is reported: it is
-usually a typo.
+usually a typo. YAML aliases are refused in this file, and so is an owner,
+in a rule or as `default`, longer than 1,024 bytes, which a report could
+not hold.
 
 ## Backends
 
@@ -556,10 +662,53 @@ below).
   distinct series (`--memory-limit 0`: no cap on either). A
   scraped exposition's `# TYPE` declarations are kept for at most 100,000
   metric families; past that a warning says the rest have no type.
+- **Reports read back:** `diff`, `check` and `budget init` read a report
+  of at most 64 MiB, in which one element of the top-level `metrics`,
+  `findings`, `owners` or `warnings` arrays is at most 8 MiB, a name at
+  most 1,024 bytes, `source.target` at most 4,096 bytes, and the whole
+  document has at most 5,000,000 array elements. A report can come from an unprivileged job and be read by a
+  privileged one, so what reading it can allocate is bounded. Exceeding a
+  limit is an error ([reading reports](docs/BUDGET.md#reading-reports)).
+- **Budget files:** at most 8 MiB, 20,000 `metrics` rules of which 1,000
+  with a `*`, 20,000 waivers, 10,000 owners, 100 `ignore_labels` patterns,
+  and 1,000 entries in one `allowed` list or `max_values` mapping;
+  metric, label and owner names, patterns and waiver reasons at most 1,024
+  bytes; at most 16 `*` in a pattern. The file is editable in a pull
+  request, so its size, the length of any list (20,000 items) and the
+  number of keys of a mapping are checked before it is decoded, and the
+  other limits after ([all limits](docs/BUDGET.md#limits)).
 - **Output:** label values come from whoever can expose a metric. Tables,
   JSON, errors and generated YAML never pass terminal control sequences,
   bidi overrides or other non-printable characters through. Printable
-  characters that merely render blank are not filtered.
+  characters that merely render blank are not filtered. An error is
+  printed as at most 50 lines of at most 2,000 characters each, then a
+  line that says how many more there were: the YAML and JSON libraries
+  quote the input they stumble on.
+- **CI logs:** in CI the names this tool prints come from the code under
+  review, and the GitHub Actions runner reads a log line as a workflow
+  command (`::add-mask::`, `::stop-commands::` and others) when it starts
+  with `::` after white space, or contains `##[` anywhere. Every command
+  neutralises both. In tables, messages, errors and Markdown the first `#`
+  of every `##[` and the first `:` of a text that starts with `::` are
+  shown as `�` (U+FFFD); a table line that only starts with `::` through
+  its padding is treated the same. In JSON that `#` is written as the
+  escape `\u0023`, which a JSON parser reads back as `#`, so values stay
+  exact, and no line of the indented document can start with `::`. In the
+  YAML that `fix` and `budget init` write it is `\x23`, which YAML reads
+  as `#` in the double-quoted values such text is put in; in a comment it
+  stays the text `\x23`. A metric named `::error::pwned` with the label
+  values `##[add-mask]secret` and `a ##[error]b` (the header of `top` cut
+  at `…`):
+
+  ```
+  $ cardinalityd top --source scrape --target metrics.prom
+  …
+  RANK  METRIC          SERIES   SHARE  COST/MONTH  WORST LABEL  FINDINGS
+     1  �:error::pwned       2  100.0%      <$0.01  path (2)            0
+  $ cardinalityd analyze --source scrape --target metrics.prom --format json | grep -E '"(name|value)": "(::|.u0023)'
+        "name": "::error::pwned",
+                "value": "\u0023#[add-mask]secret",
+  ```
 
 ## Authentication and TLS
 
@@ -591,7 +740,9 @@ proxy sees the credentials too.
 which change nothing it prints, with `--source` `scrape` or `prom-api`
 only; `cardinalityd analyze --help` lists them. A `--config` file may carry
 keys for all three commands: `fix` skips the ones it does not take, and
-only a key no command takes is an error. The ones you will reach for:
+only a key no command takes is an error. `diff`, `check` and `budget init`
+take only flags of their own and no `--config`; `--help` and
+[docs/BUDGET.md](docs/BUDGET.md) list them. The ones you will reach for:
 
 | Flag | Default | |
 |---|---|---|
@@ -613,13 +764,22 @@ only a key no command takes is an error. The ones you will reach for:
 | `--strict` | off | after the output, exit `3` if the report has warnings or incomplete metrics |
 | `--config` | | YAML file of defaults, keyed by flag name; the command line wins |
 
-Exit codes: `0` a report was produced, `1` failure, `2` usage error, `3` the
-report was produced but has warnings or incomplete metrics and `--strict` was
-given. A report can be partial — one metric of twenty timed out, say — and
-still exit `0`: check `warnings` and `complete`, or pass `--strict` in CI.
-With `--strict` the output is the same, and stderr ends with a line that
-counts what made the run fail. Asking for metrics of which none exists is a
-failure. Findings do not change the exit code.
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| `0` | The output was produced: a report, relabel configuration, a diff or a starter budget; for `check`, the report is within budget. |
+| `1` | Failure, such as a backend that cannot be reached or a file that cannot be read; for `check` also a budget that is not valid, or inputs that cannot be judged together. |
+| `2` | Usage error. |
+| `3` | `--strict` was given and the output was produced, but for `analyze`, `top` and `fix` the report has warnings or incomplete metrics, and for `check` the check passed with incomplete entries or warnings of its own. |
+| `4` | `check` only: the budget is violated. The result is written first. |
+
+A report can be partial — one metric of twenty timed out, say — and still
+exit `0`: check `warnings` and `complete`, or pass `--strict` in CI. With
+`--strict` the output is the same, and stderr ends with a line that counts
+what made the run fail. Asking for metrics of which none exists is a
+failure. Findings do not change the exit code of `analyze` and `top`;
+`check` turns them into violations of the budget.
 
 ## Scale
 
@@ -640,26 +800,29 @@ server needs to produce the responses.
 Everything runs in Docker; the host needs only `docker` and `make`.
 
 ```sh
-make check    # gofmt, vet, golangci-lint, tests with -race
+make check    # gofmt, vet, golangci-lint, tests with -race, the Action's script tests, shellcheck and actionlint
 make cover    # coverage with an 80 % floor
 make fuzz     # a short pass over every fuzz target
-make e2e      # against real Prometheus, VictoriaMetrics, Thanos, Mimir, Cortex and an OpenTelemetry Collector
-make scale    # the five-million-series run
+make gate     # the pull-request gate on the demo fixture with the built binary
+make e2e      # against real Prometheus, VictoriaMetrics, Thanos, Mimir, Cortex and an OpenTelemetry Collector, budget flows included
+make scale    # the five-million-series run, and the memory bounds of the OTLP and report readers
 make demo     # the guided tour
 ```
 
 Design and dependency rationale: [ARCHITECTURE.md](ARCHITECTURE.md).
 Every request the tool can send: [docs/API_CALLS.md](docs/API_CALLS.md).
-Scope and decisions taken: [PLAN.md](PLAN.md).
+Budgets, `check`, `diff`, `budget init` and the Action:
+[docs/BUDGET.md](docs/BUDGET.md).
+Scope and decisions taken: [PLAN.md](PLAN.md) and
+[PLAN-PHASE2.md](PLAN-PHASE2.md).
 
 ## Not yet
 
-Cardinality budgets as code (fail a pull request that adds an unbounded
-label), a diff between two reports, a GitHub Action, reading TSDB blocks
-directly, and an OpenTelemetry Collector processor are planned and not in
-this release. For OTLP, not yet: an OTLP receiver or live endpoint (the
-source reads files only), binary protobuf files, and fix rules for the
-Collector, which would be processor configuration in place of relabel rules.
+Reading TSDB blocks directly and an OpenTelemetry Collector processor are
+planned and not in this release. For OTLP, not yet: an OTLP receiver or
+live endpoint (the source reads files only), binary protobuf files, and fix
+rules for the Collector, which would be processor configuration in place of
+relabel rules.
 
 ## License
 
