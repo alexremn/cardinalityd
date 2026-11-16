@@ -352,9 +352,10 @@ or a review finding:
 - **Phase 2: budgets as code.** Section 1 left a diff, a budget file and a
   GitHub Action out of Phase 1; PLAN-PHASE2.md planned them and they are
   implemented; v0.2.0 is the first release with them. `diff` compares two
-  reports, `check` judges a report against a budget file and exits 4 when it is violated, `budget init` writes a
-  starter budget, and two composite actions install the binary and run the
-  check (docs/BUDGET.md). What it changed in Phase 1's parts:
+  reports, `check` judges a report against a budget file and exits 4 when
+  it is violated, `budget init` writes a starter budget, and two composite
+  actions install the binary and run the check (docs/BUDGET.md). What it
+  changed in Phase 1's parts:
   `report.Read` reads a report back within fixed limits (64 MiB, 8 MiB per
   top-level element, 5,000,000 array elements); the report gained
   `summary.total_estimated_monthly_cost_usd` within schema version 1; every
