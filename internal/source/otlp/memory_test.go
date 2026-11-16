@@ -75,8 +75,8 @@ func widest(i int) string {
 // process of its own, in Docker:
 //
 //	docker run --rm -v "$PWD":/src -w /src golang:1.27.4-bookworm \
-//	  go test -count=1 -tags scale -run 'TestReadMemory/<shape>' -v ./internal/source/otlp/
-func TestReadMemory(t *testing.T) {
+//	  go test -count=1 -tags scale -run 'TestScaleReadMemory/<shape>' -v ./internal/source/otlp/
+func TestScaleReadMemory(t *testing.T) {
 	for _, sh := range shapes() {
 		t.Run(sh.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "big.jsonl")
@@ -128,9 +128,9 @@ func measure(t *testing.T, path string, size, points int, fails bool) {
 	}
 }
 
-// TestCancellationReaction measures how long a stream takes to return once
+// TestScaleCancellationReaction measures how long a stream takes to return once
 // its context ends, on the inputs that cost the most per byte.
-func TestCancellationReaction(t *testing.T) {
+func TestScaleCancellationReaction(t *testing.T) {
 	for _, sh := range shapes()[6:] {
 		t.Run(sh.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "big.jsonl")
