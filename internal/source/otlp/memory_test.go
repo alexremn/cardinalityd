@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -91,12 +92,13 @@ func TestScaleReadMemory(t *testing.T) {
 		})
 	}
 	// Metrics written with the data kind before the name, each held until
-	// its name arrives. This shape comes closest to the bound, about 245 MiB,
-	// and it is not a leak: each of its 1.4 million data points is a metric
-	// of a new name, and the source keeps, for the whole run, the key of each
-	// series (36 MiB) and the type of each metric under its name (101 MiB),
-	// about 140 MiB live; the collector's headroom (GOGC=100 lets the heap
-	// reach twice what is live between collections) makes up the rest. The
+	// its name arrives. This shape comes closest to the bound, and it is not
+	// a leak: each of its 1.4 million data points is a metric of a new name,
+	// and the source keeps, for the whole run, the key of each series
+	// (36 MiB) and the type of each metric under its name (101 MiB), about
+	// 140 MiB live. Under GOGC=100 alone the heap may reach twice that
+	// between collections, which measured 217 to 263 MiB; under the soft
+	// limit of measure it stays under the bound. The
 	// sink here keeps nothing; the analysis would keep and count every one
 	// of those names against its own half of --memory-limit, which a run of
 	// ever new names reaches first.
@@ -107,8 +109,20 @@ func TestScaleReadMemory(t *testing.T) {
 	})
 }
 
+// softLimit is the runtime memory limit a measurement runs under, so that
+// the test checks what the source needs, live and in transient peaks, not
+// how far an unconstrained collector lets the heap drift (GOGC=100 lets it
+// reach twice what is live). It is tighter than the binary, whose
+// softenHeapGrowth in internal/cli sets a limit for the whole process, 960
+// MiB at the default --memory-limit: a source that needed more than the
+// bound would make the collector run without end and the peak pass the
+// bound all the same. It is the bound less room for the test binary itself
+// and the memory outside the Go heap.
+const softLimit = 224 << 20
+
 func measure(t *testing.T, path string, size, points int, fails bool) {
 	t.Helper()
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(softLimit))
 	resetPeakRSS(t)
 	before := peakRSS(t)
 	src, err := New(Options{Target: path})
