@@ -1,5 +1,9 @@
 name: cardinalityd budget check
 description: Check a cardinalityd report against a cardinality budget and fail the job when it is violated.
+author: alexremn
+branding:
+  icon: bar-chart-2
+  color: orange
 
 # Inputs and contexts reach the scripts only through env:, never as an
 # expression inside run:, where they would become part of the script text

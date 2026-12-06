@@ -1,0 +1,12 @@
+# Weekly updates of the Go modules and of the actions the workflows pin by
+# commit SHA.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
