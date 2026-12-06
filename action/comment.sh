@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Posts the Markdown result of the check as a pull-request comment, or
 # updates the first comment on the pull request that starts with the marker
-# below, whoever wrote it. The verdict of the gate does not depend on the
-# comment, so a failure to post is a warning, not an error.
+# below and was written by the token's own account: a comment of anyone
+# else, such as the author of the pull request, is never taken over. The
+# verdict of the gate does not depend on the comment, so a failure to post
+# is a warning, not an error.
 #
 # Environment: GH_TOKEN, CARDINALITYD_SERVER_URL (github.server_url),
 # GITHUB_REPOSITORY, PR_NUMBER, MARKDOWN_FILE, and the runner's RUNNER_TEMP
@@ -65,10 +67,19 @@ if (($(wc -c <"$body") > MAX_BODY_BYTES)); then
   } >"$body"
 fi
 
+# The account the token acts as: a user's token can say; the job's own
+# token, an installation token, cannot, and comments as github-actions[bot].
+# ponytail: another GitHub App's token is taken for github-actions[bot] too,
+# so it posts a new comment on every run instead of updating its own.
+author="$(gh api user --jq .login 2>/dev/null)" || author='github-actions[bot]'
+# The login goes into the jq filter, so it must be one GitHub could issue
+# (with "_" for Enterprise Managed Users), with no quote or backslash.
+[[ "$author" =~ ^[A-Za-z0-9_-]+(\[bot\])?$ ]] || skip "unexpected login for the token: '$author'"
+
 issues="repos/$GITHUB_REPOSITORY/issues"
 denied="(a pull request from a fork gets a read-only token; otherwise the job needs pull-requests: write)"
 ids="$(gh api --paginate "$issues/$PR_NUMBER/comments?per_page=100" \
-  --jq ".[] | select(.body | startswith(\"$MARKER\")) | .id" 2>"$work/err")" ||
+  --jq ".[] | select(.user.login == \"$author\" and (.body | startswith(\"$MARKER\"))) | .id" 2>"$work/err")" ||
   skip "listing the comments failed: $(<"$work/err")"
 id="${ids%%$'\n'*}"
 

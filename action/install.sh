@@ -28,10 +28,11 @@ fail() {
 
 version="${CARDINALITYD_VERSION:-}"
 repo="${CARDINALITYD_REPOSITORY:-}"
-version_re='^v[0-9]+\.[0-9]+\.[0-9]+$'
+# The tags the release workflow publishes: vMAJOR.MINOR.PATCH[-prerelease].
+version_re='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
 repo_re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 [[ "$version" =~ $version_re ]] ||
-  fail "version '$version' is not a release tag like v1.2.3: set the version input (its default, the ref the action is used at, is not a release tag when that ref is a branch or a commit)"
+  fail "version '$version' is not a release tag like v1.2.3 or v1.2.3-rc.1: set the version input (its default, the ref the action is used at, is not a release tag when that ref is a branch or a commit)"
 [[ "$repo" =~ $repo_re ]] || fail "repository '$repo' is not owner/name"
 
 # gh talks to github.com unless GH_HOST names another host, and reads the

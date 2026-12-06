@@ -7,7 +7,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 MARKER='<!-- cardinalityd-budget-check -->'
 HEADING='## Budget check: violated'
 LIST="repos/owner/repo/issues/7/comments?per_page=100"
-JQ=".[] | select(.body | startswith(\"$MARKER\")) | .id"
+BOT='github-actions[bot]'
+# jq_for <login> is the filter that finds the earlier comment of login.
+jq_for() { echo ".[] | select(.user.login == \"$1\" and (.body | startswith(\"$MARKER\"))) | .id"; }
 
 # begin_comment <name> starts a case with a short Markdown result, pull
 # request 7 and no earlier comment.
@@ -47,15 +49,34 @@ expect "does not call gh" same "$(calls)" ""
 begin_comment "creates a comment from a file"
 run_comment
 expect "exits 0" same "$code" 0
-expect "makes two calls" same "$(calls | wc -l)" 2
-expect "lists the comments first" same "$(calls | sed -n 1p)" "$(quoted api --paginate "$LIST" --jq "$JQ")"
-expect "then posts one, with the body from a file" contains "$(calls | sed -n 2p)" \
+expect "makes three calls" same "$(calls | wc -l)" 3
+expect "asks whose token it holds first" same "$(calls | sed -n 1p)" "$(quoted api user --jq .login)"
+expect "lists the comments of the Actions bot, whose token has no user" same "$(calls | sed -n 2p)" \
+  "$(quoted api --paginate "$LIST" --jq "$(jq_for "$BOT")")"
+expect "then posts one, with the body from a file" contains "$(calls | sed -n 3p)" \
   "$(quoted api --method POST repos/owner/repo/issues/7/comments -F)body=@$RUNNER_TEMP/"
 expect "never puts the body on the command line" lacks "$(calls)" "metric"
 expect "posts the marker and the Markdown" same "$(posted)" "$(printf '%s\n' "$MARKER" && cat "$markdown")"
 expect "never prints the token" lacks "$out" test-token-value
-expect "sends both calls and the token to the action's host only, not GITHUB_SERVER_URL's" \
-  same "$(gh_env)" "$(printf 'GH_HOST=github.example GH_ENTERPRISE_TOKEN=test-token-value\n%.0s' 1 2)"
+expect "sends every call and the token to the action's host only, not GITHUB_SERVER_URL's" \
+  same "$(gh_env)" "$(printf 'GH_HOST=github.example GH_ENTERPRISE_TOKEN=test-token-value\n%.0s' 1 2 3)"
+
+begin_comment "with a user's token, looks for that user's comment"
+STUB_USER=octo-cat run_comment
+expect "exits 0" same "$code" 0
+expect "lists the comments of the token's user" same "$(calls | sed -n 2p)" \
+  "$(quoted api --paginate "$LIST" --jq "$(jq_for octo-cat)")"
+
+begin_comment "with the token of an Enterprise Managed User, looks for that user's comment"
+STUB_USER=alice_corp run_comment
+expect "exits 0" same "$code" 0
+expect "lists the comments of the token's user" same "$(calls | sed -n 2p)" \
+  "$(quoted api --paginate "$LIST" --jq "$(jq_for alice_corp)")"
+
+begin_comment "refuses a login that could not be a GitHub login"
+STUB_USER='x") or (true' run_comment
+warned "unexpected login"
+expect "does not list, post or patch" lacks "$(calls)" "--paginate"
 
 begin_comment "comments on github.com"
 SERVER=https://github.com run_comment

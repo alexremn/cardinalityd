@@ -124,8 +124,15 @@ ADD_TO_PATH=true run_install v1.2.3
 expect "exits 0" same "$code" 0
 expect "adds the directory" same "$(cat "$GITHUB_PATH")" "$RUNNER_TEMP/cardinalityd/v1.2.3"
 
+begin "installs a pre-release, which the release workflow publishes too"
+release v1.2.3-rc.1
+run_install v1.2.3-rc.1
+expect "exits 0" same "$code" 0
+expect "downloads the pre-release's archive" contains "$(calls)" "cardinalityd_1.2.3-rc.1_linux_amd64.tar.gz"
+expect "writes the version output" same "$(output_value version)" v1.2.3-rc.1
+
 for version in v1.2 1.2.3 'v1.2.3; rm -rf /' main 0123456789abcdef0123456789abcdef01234567 \
-  '' $'v1.2.3\n' 'v1.2.3-rc.1'; do
+  '' $'v1.2.3\n' 'v1.2.3-' 'v1.2.3-rc..1' 'v1.2.3-rc/1' 'v1.2.3+build'; do
   begin "rejects the version '$version'"
   release v1.2.3
   run_install "$version"

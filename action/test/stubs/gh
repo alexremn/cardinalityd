@@ -2,6 +2,7 @@
 # Stub of the GitHub CLI. Logs each call to $STUB_LOG and answers from
 # prepared files:
 #   release download  copies the assets in $STUB_RELEASE that match a --pattern
+#   api user          prints $STUB_USER, or fails as an installation token does
 #   api --paginate    prints $STUB_COMMENT_IDS (what the --jq filter would print)
 #   api -F body=@F    copies F to $STUB_BODY
 # STUB_GH_FAIL_ON=<arg> makes every call that has that argument fail.
@@ -46,6 +47,10 @@ download() {
 
 api() {
   local arg
+  if [[ "$1" == user ]]; then
+    [[ -n "${STUB_USER:-}" ]] || { echo "HTTP 403: Resource not accessible by integration" >&2 && exit 1; }
+    echo "$STUB_USER" && return
+  fi
   for arg in "$@"; do
     case "$arg" in
       --paginate) cat "$STUB_COMMENT_IDS" && return ;;
