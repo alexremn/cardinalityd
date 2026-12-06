@@ -25,6 +25,21 @@ jobs:
       - run: make cover
       - run: make build
 
+  # Known vulnerabilities, a short fuzz pass over every target, and the scale
+  # tests (5M series, memory bounds of the readers): slower checks that
+  # make check leaves out.
+  deep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: check
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make vuln
+      - run: make fuzz FUZZTIME=10s
+      - run: make scale
+
   # Dry run of the release path, so breakage shows up before a tag is pushed.
   release-dry-run:
     runs-on: ubuntu-latest

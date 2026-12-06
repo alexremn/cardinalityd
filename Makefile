@@ -14,6 +14,8 @@ LINT_IMAGE ?= golangci/golangci-lint:v2.15.0
 # same way.
 SHELLCHECK_IMAGE ?= koalaman/shellcheck:v0.11.0
 ACTIONLINT_IMAGE ?= rhysd/actionlint:1.7.12
+# Known vulnerabilities in the code paths the module reaches.
+GOVULNCHECK ?= golang.org/x/vuln/cmd/govulncheck@v1.10.0
 
 # Hashes are cut to a fixed 12 digits: git's default abbreviation grows with
 # the repository, which would change the stamped strings, and so the archives,
@@ -57,7 +59,7 @@ SHELLCHECK := docker run --rm -v "$(CURDIR)":/src:ro -w /src $(SHELLCHECK_IMAGE)
 ACTIONLINT := docker run --rm -v "$(CURDIR)":/src:ro -w /src $(ACTIONLINT_IMAGE)
 endif
 
-.PHONY: dist image image-check build test cover vet fmt fmt-check lint check tidy fuzz scale e2e demo demo-down clean
+.PHONY: dist image image-check build test cover vet fmt fmt-check lint check tidy fuzz scale vuln e2e demo demo-down clean
 
 build:
 	$(GO_RUN) env CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) \
@@ -98,6 +100,9 @@ lint-ci:
 
 tidy:
 	$(GO_RUN) go mod tidy
+
+vuln:
+	$(GO_RUN) go run $(GOVULNCHECK) ./...
 
 # Short fuzz pass over every fuzz target; go test accepts one target per run.
 fuzz:
