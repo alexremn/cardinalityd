@@ -54,7 +54,7 @@ func memoryOf(doc string) (peak, kept uint64, err error) {
 // depends on the collector and the host, and runs only with -tags scale.
 func TestScaleReadMemory(t *testing.T) {
 	const docBytes = 60 << 20
-	finding := `{"metric":"m","label":"l","name":"uuid"},`
+	finding := `{"metric":"m","label":"l","name":"uuid","confidence":0},`
 	findings := strings.TrimSuffix(strings.Repeat(finding, docBytes/len(finding)), ",")
 	perMetric := (maxElementBytes - 100) / 3
 	metric := `{"name":"%s","series":1,"complete":true,"labels":[{"name":"l","distinct_values":1,"top_values":[` +
@@ -71,10 +71,10 @@ func TestScaleReadMemory(t *testing.T) {
 		maxKept     uint64
 		description string
 	}{
-		// Measured with make scale: peaks of 611 to 832 MiB in four runs (659, 832, 611
-		// and 651 MiB), 305 MiB kept.
+		// Measured with make scale: peaks of 417 to 426 MiB in four runs (417, 420, 426
+		// and 424 MiB), 195 MiB kept.
 		{"minimal findings", withArray(t, "findings", findings), "", 1536 << 20, 400 << 20, "decoded"},
-		// Measured with make scale: a peak of 415 MiB, nothing kept.
+		// Measured with make scale: peaks of 415 to 456 MiB, nothing kept.
 		{"empty top values", withArray(t, "metrics", strings.Join(topValues, ",")),
 			"report has more than 5,000,000 array elements", 768 << 20, 16 << 20, "refused"},
 	}

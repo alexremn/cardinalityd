@@ -20,16 +20,16 @@ import (
 //   - at most maxElements decoded array elements, each at most 176 bytes (a
 //     Finding; a relabel rule or a Label is 80, a top value 32), plus spare
 //     slice capacity: under 1.3 GB in theory, and less in practice, since a
-//     finding needs at least 38 bytes of text;
+//     finding needs at least 53 bytes of text;
 //   - the decoded form of one element of a top-level array at a time, which
 //     is decoded only if its raw JSON is at most maxElementBytes.
 //
 // Names are at most source.MaxNameBytes, as the analysis makes them: later
 // output repeats them, such as once per violation of a budget.
 //
-// Measured (TestScaleReadMemory, four runs): a 60 MiB document of 1.5
-// million minimal findings is read at a peak heap of 611 to 832 MiB and keeps
-// 305 MiB; one of empty top values is refused at a peak of 415 MiB.
+// Measured (TestScaleReadMemory, four runs): a 60 MiB document of 1.1
+// million minimal findings is read at a peak heap of 417 to 426 MiB and keeps
+// 195 MiB; one of empty top values is refused at a peak of 415 to 456 MiB.
 const (
 	// MaxFileBytes is the largest report document Read accepts.
 	MaxFileBytes = 64 << 20
@@ -285,9 +285,10 @@ func (d *document) decodeSummary(dec *json.Decoder) error {
 		return err
 	}
 	var keys struct {
-		TotalSeries     *uint64 `json:"total_series"`
-		AnalyzedSeries  *uint64 `json:"analyzed_series"`
-		AnalyzedMetrics *int    `json:"analyzed_metrics"`
+		TotalSeries     *uint64  `json:"total_series"`
+		AnalyzedSeries  *uint64  `json:"analyzed_series"`
+		AnalyzedMetrics *int     `json:"analyzed_metrics"`
+		Cost            *float64 `json:"estimated_monthly_cost_usd"`
 	}
 	if err := json.Unmarshal(raw, &keys); err != nil {
 		return err
@@ -300,7 +301,7 @@ func (d *document) decodeSummary(dec *json.Decoder) error {
 		present bool
 	}{
 		{"total_series", keys.TotalSeries != nil}, {"analyzed_series", keys.AnalyzedSeries != nil},
-		{"analyzed_metrics", keys.AnalyzedMetrics != nil},
+		{"analyzed_metrics", keys.AnalyzedMetrics != nil}, {"estimated_monthly_cost_usd", keys.Cost != nil},
 	} {
 		if !k.present {
 			return refusef("not a cardinalityd report: \"summary.%s\" is missing", k.key)
@@ -403,8 +404,9 @@ func checkLabels(m *Metric, keys *metricKeys) error {
 
 // finding checks that a decoded finding names its metric, label and
 // heuristic, which is how later code matches findings, in names short
-// enough, and that its confidence is a share.
-func (d *document) finding(f *Finding, _ json.RawMessage) error {
+// enough, and that its confidence is there and a share: missing, it would
+// read as zero, below every min_confidence.
+func (d *document) finding(f *Finding, raw json.RawMessage) error {
 	if f.Metric == "" || f.Label == "" || f.Name == "" {
 		return refusef("report lists a finding that does not name its metric, label and heuristic")
 	}
@@ -414,6 +416,15 @@ func (d *document) finding(f *Finding, _ json.RawMessage) error {
 		if err := checkName(n.what, n.name); err != nil {
 			return err
 		}
+	}
+	var keys struct {
+		Confidence *float64 `json:"confidence"`
+	}
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		return err
+	}
+	if keys.Confidence == nil {
+		return refusef("report lists a finding on metric %s without \"confidence\"", output.Quote(f.Metric))
 	}
 	if f.Confidence < 0 || f.Confidence > 1 {
 		return refusef("report lists a finding on metric %s with confidence %v, outside 0 to 1", output.Quote(f.Metric), f.Confidence)
@@ -429,9 +440,26 @@ func (d *document) finding(f *Finding, _ json.RawMessage) error {
 	return d.count(n)
 }
 
-func (d *document) owner(o *Owner, _ json.RawMessage) error {
+// owner checks a decoded owner: a name short enough, and its series and
+// cost, which would read as zero, within every cap, if they were missing.
+func (d *document) owner(o *Owner, raw json.RawMessage) error {
 	if err := checkName("an owner", o.Owner); err != nil {
 		return err
+	}
+	var keys struct {
+		Series *uint64  `json:"series"`
+		Cost   *float64 `json:"estimated_monthly_cost_usd"`
+	}
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		return err
+	}
+	for _, k := range []struct {
+		key     string
+		present bool
+	}{{"series", keys.Series != nil}, {"estimated_monthly_cost_usd", keys.Cost != nil}} {
+		if !k.present {
+			return refusef("report lists owner %s without %q", output.Quote(o.Owner), k.key)
+		}
 	}
 	if o.EstimatedMonthlyCostUSD < 0 {
 		return refusef("report lists owner %s with a negative \"estimated_monthly_cost_usd\"", output.Quote(o.Owner))

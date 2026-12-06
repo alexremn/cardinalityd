@@ -232,6 +232,16 @@ func TestRead_Refuses(t *testing.T) {
 			`report lists a finding on metric "app_requests_total" with confidence 1.01, outside 0 to 1`},
 		{"a negative confidence", findingWith(t, "confidence", -0.5),
 			`report lists a finding on metric "app_requests_total" with confidence -0.5, outside 0 to 1`},
+		// Missing, these would read as zero: an owner within every cap, a
+		// finding below every min_confidence.
+		{"an owner without series", ownerWith(t, "series", nil), `report lists owner "payments" without "series"`},
+		{"an owner with series null", ownerWithNull(t, "series"), `report lists owner "payments" without "series"`},
+		{"an owner without a cost", ownerWith(t, "estimated_monthly_cost_usd", nil),
+			`report lists owner "payments" without "estimated_monthly_cost_usd"`},
+		{"a finding without a confidence", edited(t, func(d map[string]any) { set(d["findings"].([]any)[0].(map[string]any), "confidence", nil) }),
+			`report lists a finding on metric "app_requests_total" without "confidence"`},
+		{"a finding with a null confidence", findingWith(t, "confidence", nil),
+			`report lists a finding on metric "app_requests_total" without "confidence"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -251,7 +261,7 @@ func TestRead_RefusesMissingOrNullKeys(t *testing.T) {
 		})
 	}
 	// A count that is missing would read as zero and pass every cap.
-	for _, key := range []string{"total_series", "analyzed_series", "analyzed_metrics"} {
+	for _, key := range []string{"total_series", "analyzed_series", "analyzed_metrics", "estimated_monthly_cost_usd"} {
 		want := `not a cardinalityd report: "summary.` + key + `" is missing`
 		t.Run("summary without "+key, func(t *testing.T) {
 			assertRefused(t, summaryWith(t, key, nil), want)
@@ -530,6 +540,16 @@ func labelWith(t *testing.T, field string, value any) string {
 }
 
 // summaryWith is metricWith for the summary.
+func ownerWith(t *testing.T, field string, value any) string {
+	t.Helper()
+	return edited(t, func(d map[string]any) { set(d["owners"].([]any)[0].(map[string]any), field, value) })
+}
+
+func ownerWithNull(t *testing.T, field string) string {
+	t.Helper()
+	return edited(t, func(d map[string]any) { d["owners"].([]any)[0].(map[string]any)[field] = nil })
+}
+
 func summaryWith(t *testing.T, field string, value any) string {
 	t.Helper()
 	return edited(t, func(d map[string]any) { set(d["summary"].(map[string]any), field, value) })
