@@ -34,12 +34,15 @@ const (
 	// analyzer's own estimate does not see: a scraped body, the report, and
 	// garbage the collector has not reclaimed yet.
 	defaultMemoryLimitMiB = 512
-	maxTopK               = 1000  // VictoriaMetrics refuses a larger topN by default
-	maxAPILimit           = 10000 // Prometheus lists at most this many metrics
-	maxConcurrency        = 64
-	flagLimit             = "limit"
-	flagConfig            = "config"
-	userAgentPrefix       = "cardinalityd/"
+	// maxMemoryLimitMiB, 16 TiB, keeps the limit in bytes, and the runtime
+	// limit derived from it, far from overflowing.
+	maxMemoryLimitMiB = 1 << 24
+	maxTopK           = 1000  // VictoriaMetrics refuses a larger topN by default
+	maxAPILimit       = 10000 // Prometheus lists at most this many metrics
+	maxConcurrency    = 64
+	flagLimit         = "limit"
+	flagConfig        = "config"
+	userAgentPrefix   = "cardinalityd/"
 
 	// Credentials come from files or the environment, never from flags:
 	// command lines are visible to every process on the machine.
@@ -208,6 +211,9 @@ func (o *options) validate() error {
 	if o.memoryLimitMiB < 0 {
 		return usagef("--memory-limit must not be negative")
 	}
+	if o.memoryLimitMiB > maxMemoryLimitMiB {
+		return usagef("--memory-limit must be at most %d", maxMemoryLimitMiB)
+	}
 	if o.basicPasswordFile != "" && o.basicUser == "" {
 		return usagef("--basic-auth-password-file needs --basic-auth-user")
 	}
@@ -306,18 +312,24 @@ func (o *options) httpSettings(getenv func(string) string) (string, config.HTTP,
 		}
 		h.Headers = append(h.Headers, header)
 	}
+	// Conflicting or malformed settings are a mistake in the invocation;
+	// a CA file that cannot be read is found later, as a file error.
+	if err := h.Validate(); err != nil {
+		return "", config.HTTP{}, usageError{err: err}
+	}
 	return target, h, nil
 }
 
-// plaintextCredentialWarning returns a warning when credentials would cross
-// the network unencrypted, and "" otherwise. Loopback targets are exempt:
-// nothing leaves the machine.
-func plaintextCredentialWarning(target string, h config.HTTP) string {
+// credentialWarning returns a warning when credentials would cross the
+// network unencrypted, or encrypted to a server whose certificate is not
+// verified, and "" otherwise. Loopback targets are exempt: nothing leaves
+// the machine.
+func credentialWarning(target string, h config.HTTP) string {
 	if h.BearerToken == "" && h.BasicUser == "" && !slices.ContainsFunc(h.Headers, isCredentialHeader) {
 		return ""
 	}
 	u, err := url.Parse(target)
-	if err != nil || u.Scheme != "http" {
+	if err != nil || (u.Scheme != "http" && (u.Scheme != "https" || !h.InsecureSkipVerify)) {
 		return ""
 	}
 	host := u.Hostname()
@@ -327,12 +339,20 @@ func plaintextCredentialWarning(target string, h config.HTTP) string {
 	if addr, err := netip.ParseAddr(host); err == nil && addr.IsLoopback() {
 		return ""
 	}
+	if u.Scheme == "https" {
+		return fmt.Sprintf("credentials are sent to %s without verifying its certificate: --tls-insecure-skip-verify is set", u.Host)
+	}
 	return fmt.Sprintf("credentials are sent unencrypted to %s: the target uses http, not https", u.Host)
 }
 
-// isCredentialHeader reports an extra header that carries credentials:
-// Authorization, Proxy-Authorization or Cookie, in any case.
+// credentialWords mark an extra header that carries credentials, such as
+// Authorization, Cookie, X-API-Key or X-Auth-Token.
+// ponytail: a name heuristic; a header named otherwise goes unwarned.
+var credentialWords = []string{"auth", "cookie", "key", "token", "secret", "password", "session", "credential"}
+
+// isCredentialHeader reports an extra header whose name, in any case,
+// contains one of credentialWords.
 func isCredentialHeader(h config.Header) bool {
-	return strings.EqualFold(h.Name, "Authorization") || strings.EqualFold(h.Name, "Proxy-Authorization") ||
-		strings.EqualFold(h.Name, "Cookie")
+	name := strings.ToLower(h.Name)
+	return slices.ContainsFunc(credentialWords, func(w string) bool { return strings.Contains(name, w) })
 }

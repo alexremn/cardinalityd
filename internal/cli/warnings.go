@@ -49,7 +49,7 @@ func (o *options) warnings(f runFacts) []string {
 		}
 	}
 	out = append(out, ownershipWarnings(f.rules, f.snapshot)...)
-	if warning := plaintextCredentialWarning(f.target, f.settings); warning != "" {
+	if warning := credentialWarning(f.target, f.settings); warning != "" {
 		out = append(out, warning)
 	}
 	return append(out, o.ineffectiveFlags(f)...)

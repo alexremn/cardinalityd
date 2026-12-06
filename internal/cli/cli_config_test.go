@@ -371,7 +371,12 @@ func headers(name, value string) config.HTTP {
 	return config.HTTP{Headers: []config.Header{{Name: name, Value: value}}}
 }
 
-func TestPlaintextCredentialWarning(t *testing.T) {
+func insecure(h config.HTTP) config.HTTP {
+	h.InsecureSkipVerify = true
+	return h
+}
+
+func TestCredentialWarning(t *testing.T) {
 	token := config.HTTP{BearerToken: "t"}
 	basic := config.HTTP{BasicUser: "u", BasicPassword: "p"}
 	tests := []struct {
@@ -394,10 +399,16 @@ func TestPlaintextCredentialWarning(t *testing.T) {
 		{"Cookie header over http", "http://prometheus.example", headers("COOKIE", "s=1"), true},
 		{"Authorization header over https", "https://prometheus.example", headers("Authorization", "Bearer x"), false},
 		{"a tenant header is no credential", "http://mimir.example/prometheus", headers("X-Scope-OrgID", "team-a"), false},
+		{"an API key header over http", "http://prometheus.example", headers("X-API-Key", "k"), true},
+		{"a token header over http", "http://prometheus.example", headers("x-auth-token", "t"), true},
+		{"token over https without verification", "https://prometheus.example", insecure(token), true},
+		{"key header over https without verification", "https://prometheus.example", insecure(headers("Api-Key", "k")), true},
+		{"no credentials over https without verification", "https://prometheus.example", insecure(config.HTTP{}), false},
+		{"token to loopback without verification", "https://127.0.0.1:9090", insecure(token), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := plaintextCredentialWarning(tt.target, tt.http)
+			got := credentialWarning(tt.target, tt.http)
 
 			if (got != "") != tt.warn {
 				t.Errorf("warning = %q, want one: %v", got, tt.warn)

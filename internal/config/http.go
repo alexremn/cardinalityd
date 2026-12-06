@@ -45,7 +45,7 @@ type HTTP struct {
 
 // NewHTTPClient builds a client that applies the settings to every request.
 func NewHTTPClient(h HTTP) (*http.Client, error) {
-	if err := h.validate(); err != nil {
+	if err := h.Validate(); err != nil {
 		return nil, err
 	}
 	tlsConfig, err := h.tlsConfig()
@@ -73,8 +73,9 @@ func NewHTTPClient(h HTTP) (*http.Client, error) {
 	}, nil
 }
 
-// validate never puts a credential in an error.
-func (h *HTTP) validate() error {
+// Validate checks the settings without reading any file. It never puts a
+// credential in an error.
+func (h *HTTP) Validate() error {
 	switch {
 	case h.Timeout < 0:
 		return errors.New("http: timeout must not be negative")

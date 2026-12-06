@@ -42,6 +42,19 @@ func TestFix_Errors(t *testing.T) {
 	})
 }
 
+func TestUsageError_TokenAndBasicAuth(t *testing.T) {
+	// Arrange: the token comes from the environment, the user from a flag.
+	env := map[string]string{envBearerToken: "token"}
+
+	// Act
+	got := run(t, "", env, "analyze", "--source", "scrape", "--target", "-", "--basic-auth-user", "u")
+
+	// Assert
+	if got.code != ExitUsage || !strings.Contains(got.stderr, "mutually exclusive") {
+		t.Errorf("exit %d, stderr %q; want %d and the conflict named", got.code, got.stderr, ExitUsage)
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	ok := []string{"analyze", "--source", "scrape", "--target", "-"}
 	tests := []struct {
@@ -58,6 +71,8 @@ func TestUsageErrors(t *testing.T) {
 		{"confidence that is not a number", append(ok[:len(ok):len(ok)], "--min-confidence", "NaN"), "--min-confidence must be above 0"},
 		{"negative max duration", append(ok[:len(ok):len(ok)], "--max-duration", "-1s"), "--max-duration must not be negative"},
 		{"negative memory limit", append(ok[:len(ok):len(ok)], "--memory-limit", "-1"), "--memory-limit must not be negative"},
+		{"memory limit beyond what a shift into bytes holds", append(ok[:len(ok):len(ok)], "--memory-limit", "17592186044417"),
+			"--memory-limit must be at most 16777216"},
 		{"empty metric", append(ok[:len(ok):len(ok)], "--metric", ""), "--metric must not be empty"},
 		{"metric name longer than the analysis accepts", append(ok[:len(ok):len(ok)], "--metric", strings.Repeat("m", 1025)),
 			"--metric is 1025 bytes long, more than the 1024 a metric name may have"},
@@ -74,6 +89,7 @@ func TestUsageErrors(t *testing.T) {
 		{"password without user", append(ok[:len(ok):len(ok)], "--basic-auth-password-file", "x"), "needs --basic-auth-user"},
 		{"unknown pricing", append(ok[:len(ok):len(ok)], "--pricing", "aws"), "aws"},
 		{"bad header", append(ok[:len(ok):len(ok)], "--header", "no-colon"), "header"},
+		{"basic auth user with a colon", append(ok[:len(ok):len(ok)], "--basic-auth-user", "a:b"), "must not contain ':'"},
 		{"unknown flag", append(ok[:len(ok):len(ok)], "--frobnicate"), "unknown flag"},
 		{"flag value of the wrong type", append(ok[:len(ok):len(ok)], "--limit", "many"), "invalid argument"},
 		{"unexpected argument", append(ok[:len(ok):len(ok)], "extra"), "unknown command"},
