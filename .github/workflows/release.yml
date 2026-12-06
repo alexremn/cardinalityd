@@ -66,19 +66,30 @@ jobs:
           persist-credentials: false
 
       # Only a 404 means "no release yet". Any other failure (outage, auth)
-      # stops here, before anything is pushed.
+      # stops here, before anything is pushed. The tags endpoint does not
+      # return drafts, so they are looked up in the list; a draft is what a
+      # run that failed after creating it leaves behind.
       - name: Refuse to overwrite an existing release
         run: |
           set -uo pipefail
           if out=$(gh api "repos/$GH_REPO/releases/tags/$TAG" 2>&1); then
             echo "::error::release $TAG already exists; delete it first if this rerun is intended"
             exit 1
-          elif grep -q 'HTTP 404' <<<"$out"; then
-            echo "no release $TAG yet"
-          else
+          elif ! grep -q 'HTTP 404' <<<"$out"; then
             echo "::error::could not tell whether release $TAG exists: $out"
             exit 1
           fi
+          # TAG passed the verify job's pattern, so it is safe inside the filter.
+          drafts=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"$TAG\") | .id") || {
+            echo "::error::could not list the releases to look for a draft of $TAG"
+            exit 1
+          }
+          if [[ -n "$drafts" ]]; then
+            echo "::error::a draft release $TAG exists, left by an earlier run that may already have pushed the image; publish the draft by hand if only the last step failed, or delete it to rerun"
+            exit 1
+          fi
+          echo "no release $TAG yet"
 
       - run: make dist VERSION="$TAG"
 
@@ -86,11 +97,36 @@ jobs:
       - run: make image VERSION="$TAG"
       - run: make image-check VERSION="$TAG"
 
+      # A draft first, with the archives: a run that fails from here on
+      # leaves a draft, which nobody installs from and the check above
+      # finds, rather than a published image without a release.
+      # The notes are the tag's section of CHANGELOG.md; a tag without one,
+      # such as a pre-release, gets GitHub's generated notes.
+      - name: Create a draft GitHub release
+        run: |
+          set -euo pipefail
+          flags=()
+          [[ "$TAG" == *-* ]] && flags+=(--prerelease)
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v head="## [${TAG#v}]" '
+            index($0, head) == 1 { on = 1; next }
+            on && (/^## \[/ || /^\[[^]]*\]: /) { exit }
+            on { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' >"$notes"
+          if [[ -s "$notes" ]]; then
+            flags+=(--notes-file "$notes")
+          else
+            flags+=(--generate-notes)
+          fi
+          gh release create "$TAG" dist/* --draft --title "$TAG" --verify-tag "${flags[@]}"
+
       # "latest" moves only when this tag is the highest release version
       # (pre-releases never count, nor do tags that are not on main, which
       # the verify job would have refused), so a patch release of an older
-      # line cannot take it.
+      # line cannot take it: the image tag here, the release's Latest badge
+      # in the next step.
       - name: Build and push multi-platform image
+        id: image
         env:
           OWNER: ${{ github.repository_owner }}
           REGISTRY_TOKEN: ${{ github.token }}
@@ -100,9 +136,12 @@ jobs:
           image="ghcr.io/${OWNER,,}/cardinalityd"
           tags=("$image:${TAG#v}")
           highest=$({ git tag --list 'v*' --merged refs/remotes/origin/main | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
+          latest=false
           if [[ "$TAG" != *-* && "$TAG" == "$highest" ]]; then
             tags+=("$image:latest")
+            latest=true
           fi
+          echo "latest=$latest" >>"$GITHUB_OUTPUT"
           echo "tags: ${tags[*]}"
           echo "$REGISTRY_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           docker buildx create --name release --driver docker-container --use
@@ -111,9 +150,7 @@ jobs:
           make image VERSION="$TAG" IMAGE_TAGS="${tags[*]}" \
             IMAGE_FLAGS="--builder release --platform linux/amd64,linux/arm64 --provenance=mode=max --push"
 
-      - name: Create GitHub release
-        run: |
-          set -euo pipefail
-          flags=()
-          [[ "$TAG" == *-* ]] && flags+=(--prerelease)
-          gh release create "$TAG" dist/* --title "$TAG" --verify-tag --generate-notes "${flags[@]}"
+      - name: Publish the GitHub release
+        env:
+          LATEST: ${{ steps.image.outputs.latest }}
+        run: gh release edit "$TAG" --draft=false --latest="$LATEST"
