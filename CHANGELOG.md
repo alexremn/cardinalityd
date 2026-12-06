@@ -1,0 +1,78 @@
+# Changelog
+
+What changed in each release. The release workflow publishes the section
+of a tag as the notes of its GitHub release.
+
+## [0.2.0] - 2026-12-06
+
+Cardinality budgets as code: one file in the repository says what is
+allowed, and a pull request or a nightly job fails when it is broken
+([docs/BUDGET.md](https://github.com/alexremn/cardinalityd/blob/main/docs/BUDGET.md)).
+
+### Added
+
+- `cardinalityd diff BASE.json HEAD.json`: metrics, labels and findings
+  added, removed or changed between two reports (`table`, `json`,
+  `markdown`; `schema/diff.v1.schema.json`).
+- `cardinalityd check --budget FILE --report FILE`: judges a report
+  against a budget file, optionally relative to a baseline report. Exit
+  code 4 when the budget is violated; formats `table`, `json`
+  (`schema/check.v1.schema.json`), `markdown` and `github` (annotations).
+- `cardinalityd budget init --report FILE`: a starter budget from a report,
+  with headroom, that `check --no-baseline` passes on the same report.
+- Two composite GitHub Actions: `alexremn/cardinalityd/setup` installs a
+  release binary verified against `checksums.txt`; `alexremn/cardinalityd`
+  runs the check, annotates, writes the job summary and can comment on the
+  pull request. Example workflows: `examples/pr-gate.yml` and
+  `examples/nightly-guard.yml`.
+- `summary.total_estimated_monthly_cost_usd` in the report (schema version
+  1): the estimated cost of all series, not only the analysed ones.
+- `go install github.com/alexremn/cardinalityd/cmd/cardinalityd@v0.2.0`
+  builds report their module version instead of `dev`.
+
+### Changed
+
+- A plain-HTTP credential warning also covers headers whose name contains
+  `auth`, `key`, `token`, `secret`, `password`, `cookie`, `session` or
+  `credential`, and a credential sent with `--tls-insecure-skip-verify`
+  is reported too. With `--strict`, either now exits 3.
+- Conflicting or malformed HTTP settings, such as a bearer token together
+  with basic authentication, are usage errors (exit 2), not errors (1).
+- Every text output, including the YAML of `fix`, neutralises what the
+  GitHub Actions runner would read as a workflow command.
+- A `--prices` file refuses YAML aliases, as an ownership file does; the
+  `version` of a `--prices` or `--teams` file must be written as an
+  integer (`1.9` is refused).
+- `--memory-limit` is at most 16,777,216 MiB.
+
+### Fixed
+
+- Reading a report refuses one that lacks a number the budget rules judge
+  (`summary.estimated_monthly_cost_usd`, an owner's `series` or cost, a
+  finding's `confidence`), which would have read as zero and passed a cap.
+
+## [0.1.0] - 2026-11-15
+
+First release.
+
+### Added
+
+- `analyze`, `top` and `fix`: series per metric, distinct values, top
+  values and entropy per label, cost estimates (`selfhosted`, `datadog`,
+  `grafana-cloud`), findings for labels whose values look like IDs,
+  timestamps, IPs or paths with IDs, and the relabel configuration to fix
+  them.
+- Sources: an exposition endpoint, file or stdin (`scrape`); the HTTP API
+  of Prometheus, VictoriaMetrics, Thanos, Grafana Mimir and Cortex
+  (`prom-api`), within a documented set of bounded calls
+  ([docs/API_CALLS.md](https://github.com/alexremn/cardinalityd/blob/main/docs/API_CALLS.md)); OTLP JSON files as the
+  OpenTelemetry Collector writes them (`otlp`).
+- Ownership rules (`--teams`), a config file (`--config`), `--strict`
+  (exit 3 on a partial report), and the versioned JSON report
+  (`schema/report.v1.schema.json`).
+- Reproducible release archives for linux and darwin (amd64, arm64) and
+  windows/amd64, with checksums, and a distroless multi-platform image on
+  ghcr.io.
+
+[0.2.0]: https://github.com/alexremn/cardinalityd/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/alexremn/cardinalityd/releases/tag/v0.1.0
