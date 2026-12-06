@@ -328,10 +328,10 @@ Everything read from a network endpoint or a file is untrusted.
   (`maxElements`), names of at most 1,024 bytes (`source.MaxNameBytes`,
   what the analysis makes), since later output repeats them, such as once
   per violation. Measured by `make scale` (`TestScaleReadMemory`), a
-  60 MiB document of 1.5 million minimal findings decodes at a peak heap
-  of 611 to 832 MiB in four recorded runs (the test allows 1.5 GiB) and
-  keeps 305 MiB, and one of empty top values is refused at the element
-  limit at a peak of 415 MiB. Empty or repeated metric names, repeated
+  60 MiB document of 1.1 million minimal findings decodes at a peak heap
+  of 417 to 426 MiB in four recorded runs (the test allows 1.5 GiB) and
+  keeps 195 MiB, and one of empty top values is refused at the element
+  limit at a peak of 415 to 456 MiB. Empty or repeated metric names, repeated
   label names and findings that do not name their metric, label and
   heuristic are errors, since later code indexes by them; so is a missing
   count the rules judge (the summary's totals, a metric's `series` and
@@ -419,11 +419,14 @@ Everything read from a network endpoint or a file is untrusted.
 - The credential options read from files or the environment, not from flag
   values. (User information in `--target` and an `Authorization` given with
   `--header` do work, and are then visible on the command line.) A bearer
-  token, basic authentication, or a `--header` named `Authorization`,
-  `Proxy-Authorization` or `Cookie`, sent over plain `http://` to a host
-  other than loopback, is reported as a warning. The HTTP client refuses
-  redirects to another host or scheme, so credentials cannot be forwarded. Targets are stored and printed without user information or
-  query string, including targets that fail to parse.
+  token, basic authentication, or a `--header` whose name contains a word
+  of credentials (`auth`, `cookie`, `key`, `token`, `secret`, `password`,
+  `session`, `credential`), sent to a host other than loopback over plain
+  `http://` or over `https://` with `--tls-insecure-skip-verify`, is
+  reported as a warning. The HTTP client refuses
+  redirects to another host or scheme, so credentials cannot be forwarded. Targets are stored and printed without user information,
+  query string or fragment, including targets that fail to parse; the path
+  is kept.
 
 ## Dependencies
 

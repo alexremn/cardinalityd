@@ -39,7 +39,9 @@ dist VERSION=vX.Y.Z` on the same commit gives byte-identical files.
 In GitHub Actions, the action `alexremn/cardinalityd/setup` downloads the
 archive of a release for the runner and checks its SHA-256 against
 `checksums.txt` before it installs it, from v0.2.0
-([docs/BUDGET.md](docs/BUDGET.md#the-github-action)).
+([docs/BUDGET.md](docs/BUDGET.md#the-github-action)). It runs on Linux and
+macOS runners, X64 or ARM64, that have `gh` and `sha256sum` or `shasum`,
+as GitHub's hosted runners do.
 
 ### Container image
 
@@ -67,7 +69,15 @@ docker run --rm -v "$PWD/token:/token:ro" ghcr.io/alexremn/cardinalityd:0.2.0 \
 ### From source
 
 `make build`, which needs only Docker and `make`, writes `bin/cardinalityd`
-for the host platform.
+for the host platform. With a Go toolchain of the version in `go.mod` or
+later:
+
+```sh
+go install github.com/alexremn/cardinalityd/cmd/cardinalityd@v0.2.0
+```
+
+Such a build reports its module version, `v0.2.0`, but no commit or build
+date, and it is not byte-identical to the release archives.
 
 ## Quickstart
 
@@ -222,8 +232,11 @@ cardinalityd analyze --source scrape --target http://app:8080/metrics --format j
 - Fields may be added within `schema_version` 1; ignore the ones you do not
   know. The schema is exact for the release it ships with, so validate a
   document against that release's schema. Removing or renaming a field
-  changes the version. The same holds for the three schemas.
-- `summary.total_estimated_monthly_cost_usd`, added after v0.1.0, is the
+  changes the version. The same holds for the three schemas. A schema's
+  `$id` names the file in this repository, not one release; the schema of
+  a release is at
+  `https://raw.githubusercontent.com/alexremn/cardinalityd/<tag>/schema/<name>.v1.schema.json`.
+- `summary.total_estimated_monthly_cost_usd`, added in v0.2.0, is the
   estimated cost of `total_series`, where `estimated_monthly_cost_usd` is
   that of the analysed series. Reports of v0.1.0 lack it and are still
   valid documents of version 1.
@@ -276,7 +289,9 @@ cardinalityd check --budget cardinality-budget.yaml --report head.json --baselin
 ```
 
 `make gate` runs the gate on the demo fixture: an unchanged head passes,
-and a head in which three metrics gained seven unbounded labels fails:
+and a head in which three metrics gained seven unbounded labels fails with
+exit code 4. `make gate` prints only a one-line summary for the mutated
+head; checked by hand, it reads:
 
 ```
 $ cardinalityd check --budget demo/cardinality-budget.yaml --report bin/gate/mutated.json --baseline bin/gate/base.json --limit 4
@@ -726,12 +741,23 @@ information in `--target` and an `Authorization` passed with `--header` work
 too, with that drawback.) Credentials are never printed — a target is shown
 without its user information even when it fails to parse — and never
 forwarded: redirects to another host or scheme are refused. Sending
-credentials over plain `http://` to a non-local host works and is reported
-as a warning; credentials are the bearer token, basic authentication
-(including user information in `--target`), and any `--header` named
-`Authorization`, `Proxy-Authorization` or `Cookie`. `HTTP_PROXY` and
+credentials to a non-local host over plain `http://`, or over `https://`
+with `--tls-insecure-skip-verify`, works and is reported as a warning;
+credentials are the bearer token, basic authentication (including user
+information in `--target`), and any `--header` whose name contains `auth`,
+`cookie`, `key`, `token`, `secret`, `password`, `session` or `credential`
+(`Authorization`, `Cookie`, `X-API-Key`), in any case. `HTTP_PROXY` and
 `HTTPS_PROXY` are honoured, so with a proxy and an `http://` target the
 proxy sees the credentials too.
+
+`--tls-ca-file` adds a PEM bundle to the system's trusted roots;
+`--tls-insecure-skip-verify` turns certificate verification off, for a
+test backend only.
+
+A report records its target without user information, query string or
+fragment, but with its path, and `check` repeats it in its result, the job
+summary and a pull-request comment. Pass a token in a header or in user
+information, never in the path of `--target`.
 
 ## Flags
 
@@ -806,6 +832,7 @@ make fuzz     # a short pass over every fuzz target
 make gate     # the pull-request gate on the demo fixture with the built binary
 make e2e      # against real Prometheus, VictoriaMetrics, Thanos, Mimir, Cortex and an OpenTelemetry Collector, budget flows included
 make scale    # the five-million-series run, the memory bounds of the OTLP and report readers, the large budget cases
+make vuln     # govulncheck over the code the module reaches
 make demo     # the guided tour
 ```
 
@@ -814,7 +841,9 @@ Every request the tool can send: [docs/API_CALLS.md](docs/API_CALLS.md).
 Budgets, `check`, `diff`, `budget init` and the Action:
 [docs/BUDGET.md](docs/BUDGET.md).
 Scope and decisions taken: [PLAN.md](PLAN.md) and
-[PLAN-PHASE2.md](PLAN-PHASE2.md).
+[PLAN-PHASE2.md](PLAN-PHASE2.md). What each release changed:
+[CHANGELOG.md](CHANGELOG.md). Reporting a vulnerability:
+[SECURITY.md](SECURITY.md).
 
 ## Not yet
 

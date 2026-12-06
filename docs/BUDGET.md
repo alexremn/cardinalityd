@@ -18,9 +18,10 @@ untrusted.
 The examples on this page are real output of the binary on the demo
 fixture, the same reports `make gate` writes to `bin/gate/` (a base, an
 unchanged head, and a mutated head in which three metrics gained seven
-unbounded labels). The binary was a development build: such a build reports
-the version `git describe` gives, which changes with every commit, and the
-JSON below keeps the one it printed.
+unbounded labels). The binary was a development build of v0.2.0, and the
+`tool.version` of the JSON below shows that release instead of the
+`git describe` text such a build prints; dates and timings are those of
+the run.
 
 ## Two ways to use it
 
@@ -709,7 +710,7 @@ waivers:
   - metric: fixture_uuid_requests_total
     label: request_id
     reason: "request IDs are dropped at ingestion, tracked in OPS-7"
-    expires: 2026-12-31
+    expires: 2030-12-31
 ```
 
 **`markdown`** is the same content for a GitHub job summary or a
@@ -786,7 +787,7 @@ top of the mutated head's result, cut after the first violation:
   "kind": "check",
   "tool": {
     "name": "cardinalityd",
-    "version": "v0.1.0-8-g8386426da1fe-dirty"
+    "version": "v0.2.0"
   },
   "evaluated_at": "2026-11-16T16:39:06Z",
   "result": "fail",
@@ -1035,8 +1036,9 @@ the case for the demo fixture, whose `fixture_pod_restarts_total` has a
 ```
 $ cardinalityd check --budget cardinality-budget.yaml --report bin/gate/base.json --no-baseline
 error: read budget "cardinality-budget.yaml": metrics[7].labels.allowed[1]: label "pod" is also matched by defaults.ignore_labels[2] ("pod"), so this entry could never apply
-``` A report with no
-metrics is an error, and so is a report whose starter budget would break a
+```
+
+A report with no metrics is an error, and so is a report whose starter budget would break a
 limit of the budget file (the error says which, and that the report must
 cover fewer metrics) or another of its rules. Names are written with the YAML library, so that any
 metric, label or owner name reads back unchanged.
@@ -1126,7 +1128,9 @@ so the examples use `@v0.2.0`.
   fails the job when the budget is violated.
 
 **The repository is private today.** While it is, a workflow of another
-repository cannot download its releases with that repository's own token.
+repository can neither use these actions (unless the repository's Actions
+access setting allows it) nor download its releases with that
+repository's own token.
 
 ### `alexremn/cardinalityd/setup`
 
@@ -1169,8 +1173,11 @@ permission of their own.
 ### What each step does
 
 1. **Install** (skipped when `binary` is set). `action/install.sh` checks
-   that the version looks like `vX.Y.Z` and the repository like
-   `owner/name`, and that the runner is Linux or macOS on X64 or ARM64. It
+   that the version looks like `vX.Y.Z` or a pre-release such as
+   `vX.Y.Z-rc.1`, the tags the release workflow publishes, and the
+   repository like `owner/name`, and that the runner is Linux or macOS on
+   X64 or ARM64, with `gh` and `sha256sum` (Linux) or `shasum` (macOS) on
+   `PATH`, as GitHub's hosted runners have them. It
    downloads `cardinalityd_X.Y.Z_<os>_<arch>.tar.gz` and `checksums.txt`
    from that release with `gh release download` into a fresh directory,
    requires `checksums.txt` to list the archive's name exactly once (the
@@ -1221,8 +1228,13 @@ script's text; a test of the action files enforces this. The arguments to
 
 The comment is a hidden marker line, `<!-- cardinalityd-budget-check -->`,
 followed by the Markdown result. A later run updates the first comment of
-the pull request whose body starts with the marker, whoever wrote it, and
-posts a new one when there is none. GitHub refuses comment bodies over
+the pull request that starts with the marker and was written by the
+token's own account, and posts a new one when there is none: a comment
+with the marker from anyone else, such as the author of the pull request,
+is left alone. The account is the user of a personal token, or
+`github-actions[bot]` for the job's own token; with the token of another
+GitHub App, which cannot name its account, a new comment is posted on
+every run. GitHub refuses comment bodies over
 65,536 characters; when the body would exceed 60,000 bytes, the comment
 holds the marker, the verdict heading and a sentence with the address of
 the run, whose job summary has the full result. The Markdown is already
@@ -1259,9 +1271,11 @@ tar -xzf cardinalityd_0.2.0_linux_amd64.tar.gz cardinalityd
 ### Example workflows
 
 Both are complete workflow files to copy into `.github/workflows/`; the
-lines to adapt are marked `ADAPT`. Third-party actions are pinned by commit
-SHA, the top-level permissions are `contents: read`, and checkouts do not
-keep credentials.
+lines to adapt are marked `ADAPT`. `actions/checkout` is pinned by commit
+SHA and the cardinalityd actions by release tag (to pin those by SHA too,
+also set their `version` input, as the comment above them says), the
+top-level permissions are `contents: read`, and checkouts do not keep
+credentials.
 
 - [examples/pr-gate.yml](../examples/pr-gate.yml) runs on `pull_request`.
   It checks out the base commit into `base/` and the pull request, merged
@@ -1330,11 +1344,13 @@ reading it can allocate is bounded.
 A count that is missing would read as zero and pass every cap, so the
 reader also requires what the rules judge: the required top-level keys of
 [schema/report.v1.schema.json](../schema/report.v1.schema.json), not
-`null`; `total_series`, `analyzed_series` and `analyzed_metrics` in the
-summary; `series`, `complete` and `labels` on every metric, and
-`distinct_values` on every label. Metric names must be set and unique,
-label names set and unique within their metric, and every finding must
-name its metric, label and heuristic, with a confidence from 0 to 1.
+`null`; `total_series`, `analyzed_series`, `analyzed_metrics` and
+`estimated_monthly_cost_usd` in the summary; `series`, `complete` and
+`labels` on every metric, and `distinct_values` on every label; `series`
+and `estimated_monthly_cost_usd` on every owner. Metric names must be set
+and unique, label names set and unique within their metric, and every
+finding must name its metric, label and heuristic, with a confidence from
+0 to 1 that is not left out.
 A negative number is refused where none can be: `analyzed_metrics`,
 `findings` and the two costs of the summary, and the
 `estimated_monthly_cost_usd` of a metric or an owner. Unknown fields are
@@ -1381,5 +1397,6 @@ result is refused with a message that says what it is.
 - **Estimates.** Read from series, a label with more than 100,000 distinct
   values has an estimated count (±0.81 % standard error), and the caps
   compare that estimate.
-- **The comment is not authenticated.** The Action updates the first
-  comment that starts with its marker, whoever wrote it.
+- **The comment is a convenience.** It is updated only when the token's own
+  account wrote it, but anyone can post a look-alike comment; the verdict is
+  the job's result, not the comment.
