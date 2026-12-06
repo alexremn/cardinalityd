@@ -170,6 +170,7 @@ func TestLoad_RejectsInvalidFiles(t *testing.T) {
 		{name: "future version", edits: []edit{{"version: 1", "version: 2\nextra_field: 1"}}, want: []string{"version 2", "supports version 1"}},
 		{name: "missing version", edits: []edit{{"version: 1\n", ""}}, want: []string{"version 0", "supports version 1"}},
 		{name: "version not a number", edits: []edit{{"version: 1", "version: one"}}, want: []string{"line 1", "`one`"}},
+		{name: "fractional version", edits: []edit{{"version: 1", "version: 1.9"}}, want: []string{"`1.9` is not an integer"}},
 		{name: "other currency", edits: []edit{{"currency: USD", "currency: EUR"}}, want: []string{"currency", `"EUR"`}},
 		{name: "missing currency", edits: []edit{{"currency: USD\n", ""}}, want: []string{"currency"}},
 		{name: "bad date", edits: []edit{{`"2026-01-02"`, `"02.01.2026"`}}, want: []string{"updated", `"02.01.2026"`}},

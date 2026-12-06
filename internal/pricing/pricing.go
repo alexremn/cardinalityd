@@ -98,7 +98,7 @@ func Load(r io.Reader) (*Catalog, error) {
 // newer build reports its version instead of the fields this build lacks.
 func checkVersion(data []byte) error {
 	var head struct {
-		Version int `yaml:"version"`
+		Version strictyaml.Int `yaml:"version"`
 	}
 	if err := yaml.Unmarshal(data, &head); err != nil {
 		return fmt.Errorf("price data: %w", err)
