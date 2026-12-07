@@ -6,7 +6,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    assignees: [alexremn]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    assignees: [alexremn]
