@@ -1127,11 +1127,6 @@ so the examples use `@v0.2.0`.
   writes the job summary, optionally comments on the pull request, and
   fails the job when the budget is violated.
 
-**The repository is private today.** While it is, a workflow of another
-repository can neither use these actions (unless the repository's Actions
-access setting allows it) nor download its releases with that
-repository's own token.
-
 ### `alexremn/cardinalityd/setup`
 
 | Input | Default | |
