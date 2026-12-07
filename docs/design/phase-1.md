@@ -4,16 +4,15 @@ Status: **Phase 1 delivered, then extended** with `--strict`, metric types,
 an OTLP source, Thanos, Mimir and Cortex, and a release pipeline (section 7).
 **Phase 2 (cardinality budgets as code: `diff`, `check`, `budget init` and
 a GitHub Action) was approved on 2026-11-16 and is implemented**; its plan
-and what changed from it are in PLAN-PHASE2.md. The kickoff prompt asked to
-stop here for an OK; the owner's instruction for this run was to proceed autonomously,
-so every open question below carries the default that was taken. Each
-default is cheap to reverse; none of them is baked into the JSON contract
-except where stated.
+and what changed from it are in [phase-2.md](phase-2.md). Each open question
+below records the default that was taken; each default is cheap to reverse,
+and none of them is baked into the JSON contract except where stated.
 
 This document is the plan as written before coding, kept for its reasoning.
-Where the implementation moved on, section 7 says how; the README,
-ARCHITECTURE.md, docs/API_CALLS.md and docs/BUDGET.md describe the tool as
-it is.
+Where the implementation moved on, section 7 says how; the
+[README](../../README.md), [ARCHITECTURE.md](../../ARCHITECTURE.md),
+[API_CALLS.md](../API_CALLS.md) and [BUDGET.md](../BUDGET.md) describe the
+tool as it is.
 
 ## 1. Scope
 
@@ -242,7 +241,6 @@ documented in `docs/API_CALLS.md`.
 
 | # | Question | Default taken |
 |---|---|---|
-| Q1 | Stop for plan approval? | Proceeded (owner asked for an autonomous run). |
 | Q2 | "HyperLogLog++" literally? | `axiomhq/hyperloglog`: HLL++-style sparse/dense layout with LogLog-Beta bias correction instead of HLL++'s empirical tables. Maintained, pure Go, same error class. A strict HLL++ implementation would mean an unmaintained library. |
 | Q3 | How should VictoriaMetrics be analysed, given the 30k `/api/v1/series` cap? | Server-side TSDB-status strategy; distinct counts and top values are exact, entropy is an estimate when a label has more values than top-N. |
 | Q4 | Default pricing provider? | `selfhosted` (vendor-neutral). `--pricing datadog|grafana-cloud` to switch. Estimates are marginal list price, no allotments or discounts. |
@@ -350,7 +348,7 @@ or a review finding:
   distroless image to ghcr.io (`make image`) and creates the GitHub release.
   It refuses a tag that is not on `main` and will not overwrite a release.
 - **Phase 2: budgets as code.** Section 1 left a diff, a budget file and a
-  GitHub Action out of Phase 1; PLAN-PHASE2.md planned them and they are
+  GitHub Action out of Phase 1; [phase-2.md](phase-2.md) planned them and they are
   implemented; v0.2.0 is the first release with them. `diff` compares two
   reports, `check` judges a report against a budget file and exits 4 when
   it is violated, `budget init` writes a starter budget, and two composite

@@ -6,7 +6,7 @@ file, the check and diff results and the GitHub Action are in the tree,
 and v0.2.0 is the first release that contains them.
 
 This file keeps the plan's reasoning. Sections 3 to 5 describe what is
-implemented, in outline; the reference is [docs/BUDGET.md](docs/BUDGET.md).
+implemented, in outline; the reference is [docs/BUDGET.md](../BUDGET.md).
 Section 8 lists what changed between the plan and the implementation.
 
 ## 1. Goal
@@ -65,8 +65,8 @@ a scheduled run against production through `--source prom-api`.
 ## 4. Budget file
 
 The documented example is
-[examples/cardinality-budget.yaml](examples/cardinality-budget.yaml); every
-key, type and default is in [docs/BUDGET.md](docs/BUDGET.md#keys). In
+[examples/cardinality-budget.yaml](../../examples/cardinality-budget.yaml); every
+key, type and default is in [docs/BUDGET.md](../BUDGET.md#keys). In
 outline:
 
 - `version` (required, `1`), `pricing`, `defaults` (`max_series`,

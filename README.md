@@ -1,5 +1,11 @@
 # cardinalityd
 
+[![release](https://img.shields.io/github/v/release/alexremn/cardinalityd?sort=semver)](https://github.com/alexremn/cardinalityd/releases)
+[![CI](https://github.com/alexremn/cardinalityd/actions/workflows/ci.yml/badge.svg)](https://github.com/alexremn/cardinalityd/actions/workflows/ci.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/alexremn/cardinalityd)](https://goreportcard.com/report/github.com/alexremn/cardinalityd)
+[![Marketplace](https://img.shields.io/badge/marketplace-cardinalityd--budget--check-blue?logo=github)](https://github.com/marketplace/actions/cardinalityd-budget-check)
+[![License](https://img.shields.io/github/license/alexremn/cardinalityd)](LICENSE)
+
 Find the metrics and labels that drive your time series count — and what
 they cost — in one command, against any Prometheus-compatible backend.
 
@@ -16,7 +22,17 @@ they cost — in one command, against any Prometheus-compatible backend.
   production leaves its caps. See [docs/BUDGET.md](docs/BUDGET.md).
 - **One static binary.** No CGO, no database, no agent.
 
+![cardinalityd top on a scrape, then check failing a pull request that adds unbounded labels](docs/demo.gif)
+
 ## Install
+
+### Homebrew
+
+macOS and Linux:
+
+```sh
+brew install alexremn/tap/cardinalityd
+```
 
 ### Binaries
 
@@ -26,10 +42,18 @@ and darwin on amd64 and arm64 as `.tar.gz`, windows/amd64 as `.zip` — with
 `checksums.txt`, then verify and unpack:
 
 ```sh
-VERSION=0.2.0   # the release you downloaded
+VERSION=0.2.1   # the release you downloaded
 sha256sum --ignore-missing -c checksums.txt   # macOS: shasum -a 256 --ignore-missing -c checksums.txt
 tar -xzf cardinalityd_${VERSION}_linux_amd64.tar.gz
 ./cardinalityd --version
+```
+
+From v0.2.1, each archive also has a build provenance attestation, which
+shows it was built by this repository's release workflow from the tagged
+commit. With the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify cardinalityd_${VERSION}_linux_amd64.tar.gz --repo alexremn/cardinalityd
 ```
 
 Each archive holds `cardinalityd` (`cardinalityd.exe` on Windows),
@@ -46,7 +70,7 @@ as GitHub's hosted runners do.
 ### Container image
 
 ```sh
-docker run --rm ghcr.io/alexremn/cardinalityd:0.2.0 --version
+docker run --rm ghcr.io/alexremn/cardinalityd:0.2.1 --version
 ```
 
 The image (linux/amd64, linux/arm64) is distroless: CA certificates, a
@@ -56,13 +80,13 @@ An exposition from stdin:
 
 ```sh
 curl -s http://localhost:9100/metrics | \
-  docker run --rm -i ghcr.io/alexremn/cardinalityd:0.2.0 analyze --source scrape --target -
+  docker run --rm -i ghcr.io/alexremn/cardinalityd:0.2.1 analyze --source scrape --target -
 ```
 
 A token as a read-only file, readable by uid 65532:
 
 ```sh
-docker run --rm -v "$PWD/token:/token:ro" ghcr.io/alexremn/cardinalityd:0.2.0 \
+docker run --rm -v "$PWD/token:/token:ro" ghcr.io/alexremn/cardinalityd:0.2.1 \
   top --source prom-api --target https://prometheus.example --bearer-token-file /token
 ```
 
@@ -73,10 +97,10 @@ for the host platform. With a Go toolchain of the version in `go.mod` or
 later:
 
 ```sh
-go install github.com/alexremn/cardinalityd/cmd/cardinalityd@v0.2.0
+go install github.com/alexremn/cardinalityd/cmd/cardinalityd@v0.2.1
 ```
 
-Such a build reports its module version, `v0.2.0`, but no commit or build
+Such a build reports its module version, `v0.2.1`, but no commit or build
 date, and it is not byte-identical to the release archives.
 
 ## Quickstart
@@ -321,9 +345,9 @@ pull request, `--format json` as a document of its own schema.
 In GitHub Actions, from v0.2.0, the first release with `check`:
 
 ```yaml
-- uses: alexremn/cardinalityd/setup@v0.2.0      # puts cardinalityd on PATH
+- uses: alexremn/cardinalityd/setup@v0.2.1      # puts cardinalityd on PATH
 # ... capture base.json and head.json with cardinalityd analyze ...
-- uses: alexremn/cardinalityd@v0.2.0
+- uses: alexremn/cardinalityd@v0.2.1
   with:
     budget: head/cardinality-budget.yaml
     report: head.json
@@ -840,10 +864,11 @@ Design and dependency rationale: [ARCHITECTURE.md](ARCHITECTURE.md).
 Every request the tool can send: [docs/API_CALLS.md](docs/API_CALLS.md).
 Budgets, `check`, `diff`, `budget init` and the Action:
 [docs/BUDGET.md](docs/BUDGET.md).
-Scope and decisions taken: [PLAN.md](PLAN.md) and
-[PLAN-PHASE2.md](PLAN-PHASE2.md). What each release changed:
-[CHANGELOG.md](CHANGELOG.md). Reporting a vulnerability:
-[SECURITY.md](SECURITY.md).
+Scope and decisions taken: the design notes of
+[phase 1](docs/design/phase-1.md) and [phase 2](docs/design/phase-2.md).
+What each release changed: [CHANGELOG.md](CHANGELOG.md). Reporting a vulnerability:
+[SECURITY.md](SECURITY.md). Contributing:
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Not yet
 
