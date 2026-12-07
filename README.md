@@ -2,7 +2,7 @@
 
 [![release](https://img.shields.io/github/v/release/alexremn/cardinalityd?sort=semver)](https://github.com/alexremn/cardinalityd/releases)
 [![CI](https://github.com/alexremn/cardinalityd/actions/workflows/ci.yml/badge.svg)](https://github.com/alexremn/cardinalityd/actions/workflows/ci.yml)
-[![Go Report Card](https://goreportcard.com/badge/github.com/alexremn/cardinalityd)](https://goreportcard.com/report/github.com/alexremn/cardinalityd)
+[![Go Reference](https://pkg.go.dev/badge/github.com/alexremn/cardinalityd.svg)](https://pkg.go.dev/github.com/alexremn/cardinalityd)
 [![Marketplace](https://img.shields.io/badge/marketplace-cardinalityd--budget--check-blue?logo=github)](https://github.com/marketplace/actions/cardinalityd-budget-check)
 [![License](https://img.shields.io/github/license/alexremn/cardinalityd)](LICENSE)
 
