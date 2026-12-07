@@ -44,8 +44,8 @@ jobs:
           persist-credentials: false
 
       # Puts cardinalityd on PATH. When pinning this action and the one below
-      # by commit SHA, also set "with: version: v0.2.0" on both.
-      - uses: alexremn/cardinalityd/setup@v0.2.0
+      # by commit SHA, also set "with: version: v0.2.1" on both.
+      - uses: alexremn/cardinalityd/setup@v0.2.1
 
       - name: Capture the base and head reports
         env:
@@ -65,7 +65,7 @@ jobs:
       # The budget of the pull request itself, so that a change to the
       # budget is reviewed with the code (consider CODEOWNERS for the file).
       - name: Check the budget
-        uses: alexremn/cardinalityd@v0.2.0
+        uses: alexremn/cardinalityd@v0.2.1
         with:
           budget: head/cardinality-budget.yaml # ADAPT: path of the budget file
           report: head.json

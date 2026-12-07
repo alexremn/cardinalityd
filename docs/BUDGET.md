@@ -1116,8 +1116,8 @@ has an `allowed` list there, so a label added to one of them violates
 ## The GitHub Action
 
 Two composite actions in this repository wrap the binary. Both are used at
-a release tag. v0.2.0 is the first release that contains them and `check`,
-so the examples use `@v0.2.0`.
+a release tag. v0.2.0 is the first release that contains them and `check`;
+the examples use the latest, `@v0.2.1`.
 
 - **`alexremn/cardinalityd/setup`** installs a released binary, verified
   against the release's checksums, and puts it on `PATH`, so that later
@@ -1258,9 +1258,9 @@ it as the [Install section of the README](../README.md#binaries) does, for
 example on Linux:
 
 ```sh
-gh release download v0.2.0 --repo alexremn/cardinalityd --pattern 'cardinalityd_0.2.0_linux_amd64.tar.gz' --pattern checksums.txt
+gh release download v0.2.1 --repo alexremn/cardinalityd --pattern 'cardinalityd_0.2.1_linux_amd64.tar.gz' --pattern checksums.txt
 sha256sum --ignore-missing -c checksums.txt
-tar -xzf cardinalityd_0.2.0_linux_amd64.tar.gz cardinalityd
+tar -xzf cardinalityd_0.2.1_linux_amd64.tar.gz cardinalityd
 ```
 
 ### Example workflows
@@ -1292,7 +1292,7 @@ credentials.
   secret names and the path of the budget.
 
 When pinning the two actions by commit SHA rather than by tag, also set
-`version: v0.2.0` on both: their default version is the ref they are used
+`version: v0.2.1` on both: their default version is the ref they are used
 at, and a SHA is not a release tag.
 
 ### What the checks prove, and what they do not

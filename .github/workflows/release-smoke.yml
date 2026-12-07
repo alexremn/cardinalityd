@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - id: setup
-        uses: alexremn/cardinalityd/setup@v0.2.0
+        uses: alexremn/cardinalityd/setup@v0.2.1
 
       - name: Analyze a scrape and write a starter budget
         env:
@@ -26,7 +26,7 @@ jobs:
           cardinalityd analyze --source scrape --target metrics.txt --format json >report.json
           cardinalityd budget init --report report.json >budget.yaml
 
-      - uses: alexremn/cardinalityd@v0.2.0
+      - uses: alexremn/cardinalityd@v0.2.1
         with:
           budget: budget.yaml
           report: report.json

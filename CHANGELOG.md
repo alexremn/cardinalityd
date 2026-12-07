@@ -3,6 +3,27 @@
 What changed in each release. The release workflow publishes the section
 of a tag as the notes of its GitHub release.
 
+## [0.2.1] - 2026-12-07
+
+The first release since the repository became public. Nothing changes in
+what the tool reports.
+
+### Added
+
+- Homebrew: `brew install alexremn/tap/cardinalityd` (macOS and Linux).
+- A build provenance attestation for each release archive, to check with
+  `gh attestation verify`.
+- [CONTRIBUTING.md](https://github.com/alexremn/cardinalityd/blob/main/CONTRIBUTING.md),
+  a code of conduct, and issue and pull-request templates.
+
+### Changed
+
+- `--version` of a build that was not stamped with a commit, such as one
+  from `go install`, prints only the version instead of
+  `(commit none, built unknown)`.
+- The plans of phases 1 and 2 moved to
+  [docs/design/](https://github.com/alexremn/cardinalityd/tree/main/docs/design).
+
 ## [0.2.0] - 2026-12-06
 
 Cardinality budgets as code: one file in the repository says what is
@@ -74,5 +95,6 @@ First release.
   windows/amd64, with checksums, and a distroless multi-platform image on
   ghcr.io.
 
+[0.2.1]: https://github.com/alexremn/cardinalityd/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/alexremn/cardinalityd/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/alexremn/cardinalityd/releases/tag/v0.1.0
