@@ -1,7 +1,10 @@
 // Package buildinfo carries version metadata stamped at link time.
 package buildinfo
 
-import "runtime/debug"
+import (
+	"fmt"
+	"runtime/debug"
+)
 
 // Set with -ldflags "-X"; the defaults describe an unstamped build.
 var (
@@ -28,4 +31,15 @@ func versionOf(stamped, module string) string {
 		return stamped
 	}
 	return module
+}
+
+// Describe is the version with the commit and build time, when the build
+// was stamped with them.
+func Describe() string { return describe(Version, Commit, Date) }
+
+func describe(version, commit, date string) string {
+	if commit == "none" && date == "unknown" {
+		return version
+	}
+	return fmt.Sprintf("%s (commit %s, built %s)", version, commit, date)
 }

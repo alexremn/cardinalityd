@@ -199,7 +199,7 @@ func TestOutputWriteFailureIsAnError(t *testing.T) {
 
 func TestVersionAndHelp(t *testing.T) {
 	version := run(t, "", nil, "--version")
-	if version.code != ExitOK || !strings.HasPrefix(version.stdout, "cardinalityd dev (commit none") {
+	if version.code != ExitOK || version.stdout != "cardinalityd dev\n" {
 		t.Errorf("--version: exit %d, stdout %q", version.code, version.stdout)
 	}
 	for _, args := range [][]string{nil, {"--help"}, {"analyze", "--help"}, {"top", "--help"}, {"fix", "--help"}} {

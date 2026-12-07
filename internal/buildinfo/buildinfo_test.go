@@ -15,3 +15,16 @@ func TestVersionOf_FallsBackToTheModuleVersionOfAnUnstampedBuild(t *testing.T) {
 		}
 	}
 }
+
+func TestDescribe_LeavesOutWhatTheBuildDoesNotKnow(t *testing.T) {
+	tests := []struct{ version, commit, date, want string }{
+		{"v0.2.1", "0a5a83b8d348", "2026-12-07T10:00:00Z", "v0.2.1 (commit 0a5a83b8d348, built 2026-12-07T10:00:00Z)"},
+		{"v0.2.1", "none", "unknown", "v0.2.1"}, // go install module@v0.2.1
+		{"dev", "none", "unknown", "dev"},
+	}
+	for _, tt := range tests {
+		if got := describe(tt.version, tt.commit, tt.date); got != tt.want {
+			t.Errorf("describe(%q, %q, %q) = %q, want %q", tt.version, tt.commit, tt.date, got, tt.want)
+		}
+	}
+}

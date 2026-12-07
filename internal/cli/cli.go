@@ -152,8 +152,7 @@ budget init writes a starter budget from a report.`,
 	root.SetIn(streams.Stdin)
 	root.SetOut(streams.Stdout)
 	root.SetErr(streams.Stderr)
-	root.SetVersionTemplate(fmt.Sprintf("cardinalityd %s (commit %s, built %s)\n",
-		buildinfo.Version, buildinfo.Commit, buildinfo.Date))
+	root.SetVersionTemplate("cardinalityd " + buildinfo.Describe() + "\n")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err: err} })
 	root.AddCommand(newAnalyze(streams), newTop(streams), newFix(streams), newDiff(streams), newCheck(streams), newBudget(streams))
 	return root
