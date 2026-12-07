@@ -1,0 +1,33 @@
+name: release-smoke
+# Uses the published actions as another repository does: at a release tag,
+# with no version input, so each installs the release of its own ref.
+# Dependabot moves the tags to each new release. Run it after a release.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: setup
+        uses: alexremn/cardinalityd/setup@v0.2.0
+
+      - name: Analyze a scrape and write a starter budget
+        env:
+          INSTALLED: ${{ steps.setup.outputs.version }}
+        run: |
+          set -euo pipefail
+          cardinalityd --version | tee /dev/stderr | grep -qF "cardinalityd $INSTALLED "
+          printf '# TYPE smoke_requests_total counter\nsmoke_requests_total{route="/a"} 1\nsmoke_requests_total{route="/b"} 2\n' >metrics.txt
+          cardinalityd analyze --source scrape --target metrics.txt --format json >report.json
+          cardinalityd budget init --report report.json >budget.yaml
+
+      - uses: alexremn/cardinalityd@v0.2.0
+        with:
+          budget: budget.yaml
+          report: report.json
+          no-baseline: 'true'
