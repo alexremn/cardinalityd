@@ -95,7 +95,7 @@ test-action:
 	$(GO_RUN) bash -c 'rc=0; for t in action/test/*_test.sh; do bash "$$t" || rc=1; done; exit $$rc'
 
 lint-ci:
-	$(SHELLCHECK) action/*.sh action/test/*.sh action/test/stubs/*
+	$(SHELLCHECK) action/*.sh action/test/*.sh action/test/stubs/* tools/*.sh
 	$(ACTIONLINT) .github/workflows/*.yml examples/*.yml
 
 tidy:
