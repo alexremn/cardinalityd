@@ -21,8 +21,8 @@ representing the project in public spaces.
 ## Reporting
 
 To report a concern, contact the maintainer privately through
-[a private report](https://github.com/alexremn/cardinalityd/security/advisories/new)
-or by opening a confidential channel with [@alexremn](https://github.com/alexremn).
+[a private report](https://github.com/alexremn/cardinalityd/security/advisories/new),
+by email to **security@doneright.dev**, or by opening a confidential channel with [@alexremn](https://github.com/alexremn).
 All reports will be reviewed and investigated promptly and fairly.
 
 ## Enforcement

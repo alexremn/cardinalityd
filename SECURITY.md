@@ -7,8 +7,8 @@ Fixes go into the latest release only. Upgrade to it before you report.
 ## Reporting a vulnerability
 
 Report it privately through GitHub: **Security → Report a vulnerability**
-on this repository (private vulnerability reporting). Do not open a public
-issue for it.
+on this repository (private vulnerability reporting), or email
+**security@doneright.dev**. Do not open a public issue for it.
 
 Say which version, command and source you used, what an attacker controls
 (a metric name, a label value, a report or budget file, a backend's
