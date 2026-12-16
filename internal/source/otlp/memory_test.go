@@ -81,7 +81,7 @@ func widest(i int) string {
 // The peak memory and time of reading one large document, each shape in a
 // process of its own, in Docker:
 //
-//	docker run --rm -v "$PWD":/src -w /src golang:1.27.4-bookworm \
+//	docker run --rm -v "$PWD":/src -w /src golang:1.27.5-bookworm \
 //	  go test -count=1 -tags scale -run 'TestScaleReadMemory/<shape>' -v ./internal/source/otlp/
 func TestScaleReadMemory(t *testing.T) {
 	for _, sh := range shapes() {

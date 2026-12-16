@@ -3,6 +3,19 @@
 What changed in each release. The release workflow publishes the section
 of a tag as the notes of its GitHub release.
 
+## [0.2.2] - 2026-12-16
+
+### Security
+
+- Built with Go 1.27.5, which fixes denial-of-service advisories in
+  `net/http` and `encoding/json` (GO-2026-7038, GO-2026-7049, GO-2026-7051,
+  GO-2026-7052).
+
+### Fixed
+
+- The Homebrew cask's quarantine step uses `postflight_steps` instead of the
+  deprecated `postflight`.
+
 ## [0.2.1] - 2026-12-07
 
 The first release since the repository became public. Nothing changes in
@@ -95,6 +108,7 @@ First release.
   windows/amd64, with checksums, and a distroless multi-platform image on
   ghcr.io.
 
+[0.2.2]: https://github.com/alexremn/cardinalityd/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/alexremn/cardinalityd/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/alexremn/cardinalityd/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/alexremn/cardinalityd/releases/tag/v0.1.0
