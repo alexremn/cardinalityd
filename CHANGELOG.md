@@ -3,6 +3,13 @@
 What changed in each release. The release workflow publishes the section
 of a tag as the notes of its GitHub release.
 
+## [0.2.3] - 2026-12-16
+
+### Changed
+
+- Built with the Prometheus libraries v0.317.0 (exposition and relabel
+  parsing). Nothing changes in what the tool reports.
+
 ## [0.2.2] - 2026-12-16
 
 ### Security
@@ -108,6 +115,7 @@ First release.
   windows/amd64, with checksums, and a distroless multi-platform image on
   ghcr.io.
 
+[0.2.3]: https://github.com/alexremn/cardinalityd/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexremn/cardinalityd/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/alexremn/cardinalityd/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/alexremn/cardinalityd/compare/v0.1.0...v0.2.0
