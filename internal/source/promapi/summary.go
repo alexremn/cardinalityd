@@ -3,6 +3,7 @@ package promapi
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -25,7 +26,8 @@ const minSummaryTopN = 100
 func (s *Source) summarise(ctx context.Context, w window, t target) (*source.MetricSummary, []string, error) {
 	sel := metricSelector(t.name)
 	topN := max(s.opts.TopK, minSummaryTopN)
-	st, err := s.metricStatus(ctx, sel, topN, "")
+	// One more than is analysed shows whether any label was left out.
+	st, err := s.metricStatus(ctx, sel, topN+1, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -46,6 +48,13 @@ func (s *Source) summarise(ctx context.Context, w window, t target) (*source.Met
 			continue
 		}
 		focus, err := s.metricStatus(ctx, sel, topN, l.Name)
+		if errors.Is(err, errTooLarge) {
+			// Values longer than the read limit allows for (SQL text, URLs):
+			// the label keeps its counts, the metric is incomplete.
+			warnings = append(warnings, fmt.Sprintf("label %q: its values were not listed: %v", clip(l.Name, maxServerText), err))
+			partial = true
+			continue
+		}
 		if err != nil {
 			return nil, warnings, fmt.Errorf("label %q: %w", clip(l.Name, maxServerText), err)
 		}
@@ -65,10 +74,25 @@ func (s *Source) metricStatus(ctx context.Context, sel string, topN int, focusLa
 	if focusLabel != "" {
 		q.Set("focusLabel", focusLabel)
 	}
-	// Four lists of at most topN entries, and the metric's own.
-	d, err := s.tsdbCall(ctx, q, bodyLimit(4*topN+1))
+	d, err := s.tsdbCall(ctx, q, metricStatusLimit(topN))
 	return d.tsdbStatus, err
 }
+
+// valueEntryBudget is what one entry of a list of label values or of
+// name=value pairs may take: VictoriaMetrics accepts values of up to 4,096
+// bytes and names of up to 256 by default (-maxLabelValueLen,
+// -maxLabelNameLen), their JSON, and half as much again.
+const valueEntryBudget = 8 << 10
+
+// metricStatusLimit is the read limit of a per-metric TSDB status: two lists
+// of label names and two of values (the focus values and the name=value
+// pairs) of at most topN entries each, and the metric's own entry.
+func metricStatusLimit(topN int) int64 {
+	return bodyLimit(2*topN+1) + int64(2*topN)*valueEntryBudget
+}
+
+// valuesLimit is the read limit of a list of at most n label values.
+func valuesLimit(n int) int64 { return int64(n)*valueEntryBudget + bodySlack }
 
 // mergeLabels joins the per-label series and distinct-value counts, sorted by
 // name. A label in only one of the two lists has one count unknown, so it is
@@ -76,7 +100,7 @@ func (s *Source) metricStatus(ctx context.Context, sel string, topN int, focusLa
 func mergeLabels(st *tsdbStatus, topN int) (labels []source.LabelSummary, warnings []string) {
 	series := labelCounts(st.SeriesCountByLabelName, topN)
 	distinct := labelCounts(st.LabelValueCountByLabelName, topN)
-	cut := len(st.SeriesCountByLabelName) >= topN || len(st.LabelValueCountByLabelName) >= topN
+	cut := len(st.SeriesCountByLabelName) > topN || len(st.LabelValueCountByLabelName) > topN
 	if cut {
 		warnings = append(warnings, fmt.Sprintf("at least %d labels; only those the backend listed were analysed", topN))
 	}
@@ -212,7 +236,7 @@ func (s *Source) sampleValues(ctx context.Context, w window, sel string, l *sour
 	}
 	prefix := fmt.Sprintf("label %q: value sample: ", clip(l.Name, maxServerText))
 	r, err := getResponse[[]string](ctx, s.client,
-		s.client.endpoint(q, "api", "v1", "label", pathSegment(l.Name), "values"), bodyLimit(s.opts.SampleSize))
+		s.client.endpoint(q, "api", "v1", "label", pathSegment(l.Name), "values"), valuesLimit(s.opts.SampleSize))
 	if err != nil {
 		return []string{prefix + err.Error()}
 	}

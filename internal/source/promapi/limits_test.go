@@ -80,7 +80,7 @@ func TestStream_PerCallReadLimits(t *testing.T) {
 			if req.key() != "values id" {
 				return false
 			}
-			_, _ = w.Write([]byte(oversized(int(bodyLimit(DefaultSampleSize)))))
+			_, _ = w.Write([]byte(oversized(int(valuesLimit(DefaultSampleSize)))))
 			return true
 		}, `metric "big_total": label "id": value sample: decode response: response body too large`},
 		{"a cardinality answer", func(w http.ResponseWriter, req *request) bool {
@@ -130,7 +130,7 @@ func TestStream_NamesListReadLimit(t *testing.T) {
 
 func TestStream_VictoriaMetricsPerMetricReadLimit(t *testing.T) {
 	// Arrange: a per-metric status far larger than topN entries can be.
-	huge := vmMetricTSDB("4", `[{"name":"`+strings.Repeat("k", int(bodyLimit(4*minSummaryTopN+1)))+`","value":4}]`, `[]`)
+	huge := vmMetricTSDB("4", `[{"name":"`+strings.Repeat("k", int(metricStatusLimit(minSummaryTopN+1)))+`","value":4}]`, `[]`)
 	f := newFake(t, "", replay(vmSingle(map[string]reply{"tsdb m": ok(huge)})))
 
 	// Act

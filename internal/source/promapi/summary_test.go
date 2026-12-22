@@ -2,6 +2,7 @@ package promapi
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
@@ -92,7 +93,7 @@ func TestStream_VictoriaMetricsExactRequests(t *testing.T) {
 		{"/vm/api/v1/status/buildinfo", ""},
 		{"/vm/api/v1/status/tsdb", "limit=10&topN=10"},
 		{"/vm/api/v1/metadata", "limit=10000&partial_response=false"},
-		{"/vm/api/v1/status/tsdb", "match%5B%5D=" + escQ(sel) + "&topN=150"},
+		{"/vm/api/v1/status/tsdb", "match%5B%5D=" + escQ(sel) + "&topN=151"},
 		{"/vm/api/v1/status/tsdb", "focusLabel=code&match%5B%5D=" + escQ(sel) + "&topN=150"},
 		{"/vm/api/v1/label/code/values", "end=" + endUnix + "&limit=7&match%5B%5D=" + escQ(sel) + "&partial_response=false&start=" + startUnix},
 	}
@@ -272,4 +273,41 @@ func TestStream_SummaryCapsHostileLists(t *testing.T) {
 // escQ query-escapes a selector the way url.Values.Encode does.
 func escQ(s string) string {
 	return strings.NewReplacer("{", "%7B", "}", "%7D", `"`, "%22", "=", "%3D").Replace(s)
+}
+
+func TestStream_SummaryFullLabelListOnlyWithNameIsNotCut(t *testing.T) {
+	// Arrange: 99 labels and __name__ make VictoriaMetrics' series-per-label
+	// list exactly T (100) long; nothing was left out. Each label has one
+	// value, all of whose series the pair list holds, so no focus call is
+	// needed.
+	const labels = minSummaryTopN - 1
+	series := append(make([]string, 0, 1+labels), `{"name":"__name__","value":4}`)
+	distinct, pairs := make([]string, 0, labels), make([]string, 0, labels)
+	want := make([]source.LabelSummary, 0, labels)
+	for i := range labels {
+		name := fmt.Sprintf("l%02d", i)
+		series = append(series, fmt.Sprintf(`{"name":%q,"value":4}`, name))
+		distinct = append(distinct, fmt.Sprintf(`{"name":%q,"value":1}`, name))
+		pairs = append(pairs, fmt.Sprintf(`{"name":"%s=v","value":4}`, name))
+		want = append(want, source.LabelSummary{Name: name, Series: 4, Distinct: 1, Top: []source.ValueCount{{Value: "v", Series: 4}}})
+	}
+	status := `{"status":"success","data":{"totalSeries":4,"seriesCountByLabelName":[` + strings.Join(series, ",") +
+		`],"labelValueCountByLabelName":[` + strings.Join(distinct, ",") +
+		`],"seriesCountByLabelValuePair":[` + strings.Join(pairs, ",") + `]}}`
+	f := newFake(t, "", replay(vmSingle(map[string]reply{"tsdb m": ok(status)})))
+	sink := newSink()
+
+	// Act
+	stats, err := newTestSource(t, f.URL, nil).Stream(context.Background(), sink)
+
+	// Assert
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats.Warnings) != 0 {
+		t.Errorf("warnings = %q; want none", stats.Warnings)
+	}
+	if len(sink.summaries) != 1 || sink.summaries[0].Partial || !reflect.DeepEqual(sink.summaries[0].Labels, want) {
+		t.Errorf("summaries = %+v; want m complete with its %d labels", sink.summaries, labels)
+	}
 }

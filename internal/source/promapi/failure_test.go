@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -277,5 +278,83 @@ func TestStream_ContextCancelledBeforeStart(t *testing.T) {
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v; want context.Canceled", err)
+	}
+}
+
+// longStatus is a TSDB status for m with label k of n values of size bytes
+// each, one series per value. Its name=value pairs, and with focus its focus
+// list, hold the first listed of them, as the server cuts them at topN.
+func longStatus(n, listed, size int, focus bool) string {
+	long := strings.Repeat("x", size)
+	values, pairs := make([]string, 0, listed), make([]string, 0, listed)
+	for i := range listed {
+		values = append(values, fmt.Sprintf(`{"name":"%s%03d","value":1}`, long, i))
+		pairs = append(pairs, fmt.Sprintf(`{"name":"k=%s%03d","value":1}`, long, i))
+	}
+	focusList := "[]"
+	if focus {
+		focusList = "[" + strings.Join(values, ",") + "]"
+	}
+	return fmt.Sprintf(`{"status":"success","data":{"totalSeries":%d,`+
+		`"seriesCountByLabelName":[{"name":"__name__","value":%[1]d},{"name":"k","value":%[1]d}],`+
+		`"labelValueCountByLabelName":[{"name":"k","value":%[1]d}],"seriesCountByFocusLabelValue":%s,`+
+		`"seriesCountByLabelValuePair":[%s]}}`, n, focusList, strings.Join(pairs, ","))
+}
+
+func TestStream_ValuesOfTheLongestVictoriaMetricsAcceptsAreReadWhole(t *testing.T) {
+	// Arrange: 200 values of 4,090 bytes, about VictoriaMetrics' default
+	// -maxLabelValueLen (4,096); its lists hold topN of them.
+	const n, size = 200, 4090
+	f := newFake(t, "", replay(vmSingle(map[string]reply{
+		"tsdb m":         ok(longStatus(n, minSummaryTopN+1, size, false)),
+		"tsdb m focus=k": ok(longStatus(n, minSummaryTopN, size, true)),
+		"values k":       ok(`{"status":"success","data":[]}`),
+	})))
+	sink := newSink()
+
+	// Act
+	stats, err := newTestSource(t, f.URL, nil).Stream(context.Background(), sink)
+
+	// Assert: m is complete, k has its top values.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats.Warnings) != 0 || len(sink.summaries) != 1 || sink.summaries[0].Partial ||
+		len(sink.summaries[0].Labels) != 1 || len(sink.summaries[0].Labels[0].Top) != minSummaryTopN {
+		t.Fatalf("warnings %q, summaries %d; want m complete with %d top values of k", stats.Warnings, len(sink.summaries), minSummaryTopN)
+	}
+}
+
+func TestStream_FocusValuesTooLongKeepTheMetric(t *testing.T) {
+	// Arrange: the focusLabel answer for k holds values far longer than the
+	// read limit allows for, as on a VictoriaMetrics whose -maxLabelValueLen
+	// was raised for SQL text or URLs.
+	long := strings.Repeat("x", 32<<10)
+	values := make([]string, 0, 200)
+	for i := range 200 {
+		values = append(values, fmt.Sprintf(`{"name":"%s%d","value":1}`, long, i))
+	}
+	f := newFake(t, "", replay(vmSingle(map[string]reply{
+		"tsdb m":         ok(vmMetricTSDB("200", `[{"name":"k","value":200}]`, `[{"name":"k","value":200}]`)),
+		"tsdb m focus=k": ok(vmFocus("[" + strings.Join(values, ",") + "]")),
+	})))
+	sink := newSink()
+
+	// Act
+	stats, err := newTestSource(t, f.URL, nil).Stream(context.Background(), sink)
+
+	// Assert: m is reported, incomplete, with k counted but without values.
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []source.MetricSummary{{Metric: "m", Series: 200, Labels: []source.LabelSummary{
+		{Name: "k", Series: 200, Distinct: 200},
+	}, Partial: true}}
+	if !reflect.DeepEqual(sink.summaries, want) {
+		t.Errorf("summaries = %+v; want %+v", sink.summaries, want)
+	}
+	if len(stats.Warnings) != 1 || !strings.HasPrefix(stats.Warnings[0], `metric "m": label "k": its values were not listed: `) ||
+		!strings.Contains(stats.Warnings[0], "response body too large") {
+		t.Errorf("warnings = %q; want one saying k's values were too long to list", stats.Warnings)
 	}
 }
