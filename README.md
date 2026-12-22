@@ -42,7 +42,7 @@ and darwin on amd64 and arm64 as `.tar.gz`, windows/amd64 as `.zip` — with
 `checksums.txt`, then verify and unpack:
 
 ```sh
-VERSION=0.2.3   # the release you downloaded
+VERSION=0.2.4   # the release you downloaded
 sha256sum --ignore-missing -c checksums.txt   # macOS: shasum -a 256 --ignore-missing -c checksums.txt
 tar -xzf cardinalityd_${VERSION}_linux_amd64.tar.gz
 ./cardinalityd --version
@@ -70,7 +70,7 @@ as GitHub's hosted runners do.
 ### Container image
 
 ```sh
-docker run --rm ghcr.io/alexremn/cardinalityd:0.2.3 --version
+docker run --rm ghcr.io/alexremn/cardinalityd:0.2.4 --version
 ```
 
 The image (linux/amd64, linux/arm64) is distroless: CA certificates, a
@@ -80,13 +80,13 @@ An exposition from stdin:
 
 ```sh
 curl -s http://localhost:9100/metrics | \
-  docker run --rm -i ghcr.io/alexremn/cardinalityd:0.2.3 analyze --source scrape --target -
+  docker run --rm -i ghcr.io/alexremn/cardinalityd:0.2.4 analyze --source scrape --target -
 ```
 
 A token as a read-only file, readable by uid 65532:
 
 ```sh
-docker run --rm -v "$PWD/token:/token:ro" ghcr.io/alexremn/cardinalityd:0.2.3 \
+docker run --rm -v "$PWD/token:/token:ro" ghcr.io/alexremn/cardinalityd:0.2.4 \
   top --source prom-api --target https://prometheus.example --bearer-token-file /token
 ```
 
@@ -97,10 +97,10 @@ for the host platform. With a Go toolchain of the version in `go.mod` or
 later:
 
 ```sh
-go install github.com/alexremn/cardinalityd/cmd/cardinalityd@v0.2.3
+go install github.com/alexremn/cardinalityd/cmd/cardinalityd@v0.2.4
 ```
 
-Such a build reports its module version, `v0.2.3`, but no commit or build
+Such a build reports its module version, `v0.2.4`, but no commit or build
 date, and it is not byte-identical to the release archives.
 
 ## Quickstart
@@ -345,9 +345,9 @@ pull request, `--format json` as a document of its own schema.
 In GitHub Actions, from v0.2.0, the first release with `check`:
 
 ```yaml
-- uses: alexremn/cardinalityd/setup@v0.2.3      # puts cardinalityd on PATH
+- uses: alexremn/cardinalityd/setup@v0.2.4      # puts cardinalityd on PATH
 # ... capture base.json and head.json with cardinalityd analyze ...
-- uses: alexremn/cardinalityd@v0.2.3
+- uses: alexremn/cardinalityd@v0.2.4
   with:
     budget: head/cardinality-budget.yaml
     report: head.json
