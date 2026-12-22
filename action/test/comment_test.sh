@@ -130,6 +130,22 @@ run_comment
 warned "unexpected"
 expect "does not post or patch" lacks "$(calls)" "--method"
 
+begin_comment "without a result, replaces the earlier comment with one that says nothing was judged"
+markdown=
+printf '111\n' >"$STUB_COMMENT_IDS"
+run_comment
+expect "exits 0" same "$code" 0
+expect "patches comment 111" contains "$(calls)" "$(quoted api --method PATCH repos/owner/repo/issues/comments/111 -F)"
+expect "posts marker, verdict and a pointer to the log" same "$(posted)" "$(printf '%s\n%s\n\n%s' "$MARKER" \
+  "## Budget check: not judged" \
+  "cardinalityd check did not reach a verdict; the log of https://github.example/owner/repo/actions/runs/42 says why.")"
+
+begin_comment "a result file that does not exist is an error"
+markdown="$SANDBOX/missing.md"
+run_comment
+expect "exits 1" same "$code" 1
+expect "does not call gh" same "$(calls)" ""
+
 begin_comment "rejects a pull request number that is not a number"
 pr='7/../../x'
 run_comment

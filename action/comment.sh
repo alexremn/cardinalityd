@@ -49,21 +49,29 @@ server_re='^https://[A-Za-z0-9][A-Za-z0-9.-]*$'
 [[ "$server" =~ $server_re ]] || fail "CARDINALITYD_SERVER_URL '$server' is not https://<host>"
 gh_host="${server#https://}"
 gh() { GH_HOST="$gh_host" GH_ENTERPRISE_TOKEN="${GH_TOKEN:-}" command gh "$@"; }
-[[ -f "$MARKDOWN_FILE" ]] || fail "no Markdown result at '$MARKDOWN_FILE'"
+# No result means the install or the check failed. The comment then says
+# so, so that an earlier verdict does not stay on the pull request.
+[[ -z "${MARKDOWN_FILE:-}" || -f "$MARKDOWN_FILE" ]] || fail "no Markdown result at '$MARKDOWN_FILE'"
 
 work="$(mktemp -d "$RUNNER_TEMP/cardinalityd-comment.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 body="$work/body.md"
-{
-  echo "$MARKER"
-  cat "$MARKDOWN_FILE"
-} >"$body"
+run_url="$server/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+if [[ -z "${MARKDOWN_FILE:-}" ]]; then
+  printf '%s\n## Budget check: not judged\n\ncardinalityd check did not reach a verdict; the log of %s says why.\n' \
+    "$MARKER" "$run_url" >"$body"
+else
+  {
+    echo "$MARKER"
+    cat "$MARKDOWN_FILE"
+  } >"$body"
+fi
 if (($(wc -c <"$body") > MAX_BODY_BYTES)); then
   {
     echo "$MARKER"
     head -n 1 "$MARKDOWN_FILE"
     echo
-    echo "The full result is too long for a comment; it is in the job summary of $server/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    echo "The full result is too long for a comment; it is in the job summary of $run_url"
   } >"$body"
 fi
 

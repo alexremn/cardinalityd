@@ -84,8 +84,9 @@ runs:
         CHECK_COMMENT: ${{ inputs.comment }}
       run: '"$GITHUB_ACTION_PATH/action/check.sh"'
 
+    # Also after a failed install or check, so that no earlier verdict stays.
     - name: Comment on the pull request
-      if: inputs.comment == 'true'
+      if: ${{ !cancelled() && inputs.comment == 'true' }}
       shell: bash
       env:
         CARDINALITYD_SERVER_URL: ${{ github.server_url }}

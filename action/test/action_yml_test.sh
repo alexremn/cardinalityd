@@ -61,6 +61,10 @@ want='CARDINALITYD_SERVER_URL: ${{ github.server_url }}'
 expect "action.yml passes it to two steps" same "$(grep -cF "$want" "$REPO_DIR/action.yml")" 2
 expect "setup/action.yml passes it to one step" same "$(grep -cF "$want" "$REPO_DIR/setup/action.yml")" 1
 
+begin "the comment step also runs when the check could not judge, so no earlier verdict stays"
+expect "its condition is !cancelled() and the comment input" \
+  grep -qF "if: \${{ !cancelled() && inputs.comment == 'true' }}" "$REPO_DIR/action.yml"
+
 begin "the scripts the action files call exist and are executable"
 for script in install.sh check.sh comment.sh; do
   expect "$script is executable" test -x "$ACTION_DIR/$script"
