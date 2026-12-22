@@ -381,7 +381,8 @@ func TestNewHTTPClient_StalledBodyTimesOut(t *testing.T) {
 		w.(http.Flusher).Flush()
 		<-r.Context().Done()
 	})
-	c := mustClient(t, HTTP{Timeout: 100 * time.Millisecond})
+	// A second, not less: the headers must beat it on a loaded runner.
+	c := mustClient(t, HTTP{Timeout: time.Second})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
@@ -397,7 +398,7 @@ func TestNewHTTPClient_StalledBodyTimesOut(t *testing.T) {
 	_, err = io.ReadAll(resp.Body)
 
 	// Assert
-	if err == nil || !strings.Contains(err.Error(), "no data received for 100ms") {
+	if err == nil || !strings.Contains(err.Error(), "no data received for 1s") {
 		t.Errorf("error = %v, want the stall reported", err)
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
@@ -411,7 +412,9 @@ func TestNewHTTPClient_SlowConsumerIsNotAStall(t *testing.T) {
 	srv := newServer(t, false, func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, strings.Repeat("x", 1<<16))
 	})
-	c := mustClient(t, HTTP{Timeout: 50 * time.Millisecond})
+	// The headers must beat the timeout on a loaded runner; the pause below
+	// is three times it.
+	c := mustClient(t, HTTP{Timeout: 500 * time.Millisecond})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
@@ -435,7 +438,7 @@ func TestNewHTTPClient_SlowConsumerIsNotAStall(t *testing.T) {
 			t.Fatalf("read failed after %d bytes: %v", total, err)
 		}
 		if total == n { // pause once, after the first read
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(1500 * time.Millisecond)
 		}
 	}
 
