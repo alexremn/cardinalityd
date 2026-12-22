@@ -269,7 +269,8 @@ is left out of the results with a warning that explains why.
 
 A summarised metric (6b, 6c) whose labels could not all be analysed — a
 label list cut at `T` or `T′`, a label in only one of VictoriaMetrics'
-lists, a label Mimir left out of its answer — keeps its series count but is
+lists, a label whose values were too long to list, a label Mimir left out
+of its answer — keeps its series count but is
 marked incomplete, with a warning naming the cause. A failed value sample
 does not make it incomplete.
 
@@ -340,10 +341,11 @@ more than `-search.maxSeries` (default 30 000) series, so large metrics are
 analysed with its server-side TSDB status aggregation instead. Per metric
 (steps 3 and 4 are done label by label):
 
-1. `GET /api/v1/status/tsdb?match[]={__name__="<metric>"}&topN=T` — once.
+1. `GET /api/v1/status/tsdb?match[]={__name__="<metric>"}&topN=T+1` — once.
    Gives the metric's series count, series per label, distinct values per
-   label and the top `T` `name=value` pairs by series count. A metric with
-   zero series ends here.
+   label and the top `name=value` pairs by series count. One entry more
+   than is analysed is asked for, to tell a list that holds every label
+   from one that was cut. A metric with zero series ends here.
 2. For each label, the tool first checks whether the pairs from step 1 already
    hold the label's whole distribution: as many values as the label has
    distinct values, with counts summing to the series that carry the label.
@@ -353,7 +355,11 @@ analysed with its server-side TSDB status aggregation instead. Per metric
    pairs could then not be split reliably.
 3. `GET /api/v1/status/tsdb?match[]={__name__="<metric>"}&topN=T&focusLabel=<label>`
    — once per label that step 2 did not cover. Gives the label's top `T`
-   values by series count.
+   values by series count. A response larger than its read limit (values
+   longer than VictoriaMetrics accepts by default, on a server that raised
+   `-maxLabelValueLen`) leaves the label with its counts but no values, and
+   the metric incomplete, with a warning; any other failure fails the
+   metric, as does a step 1 answer larger than its limit.
 4. `GET /api/v1/label/<label>/values?match[]={__name__="<metric>"}&start=…&end=…&limit=S&partial_response=false`
    — once per label from step 3 that has more distinct values than step 3
    returned. Gives up to `S` further values used for pattern detection. A
@@ -364,14 +370,14 @@ The label name is escaped as a single path segment (including `.` and `..`),
 so it cannot address a different endpoint. Each list in a TSDB status
 response is cut to `T` entries, and each label values response to `S`, even if
 the server returns more. A TSDB status response with warnings counts as
-failed. Steps 1 and 3 are read through at most `4 × T + 1` list entries'
-worth of bytes, step 4 through `S`. A label is analysed only when it
-appears in both the series-per-label and the distinct-values-per-label
+failed. Step 1 is read through at most `4 × (T + 1) + 1` list entries'
+worth of bytes, step 3 through `4 × T + 1`, step 4 through `S`. A label
+is analysed only when it appears in both the series-per-label and the distinct-values-per-label
 list; one missing from either has an unknown count and is left out with a
 warning. This caps the
-number of labels per metric at `T`. When either list comes back with `T`
-entries, a warning says that only the labels the backend listed were
-analysed.
+number of labels per metric at `T`. When either list comes back with
+more than `T` entries, a warning says that only the labels the backend
+listed were analysed.
 
 Cost: every TSDB status call (steps 1 and 3) makes VictoriaMetrics scan the
 metric's series in its index for the current day; the label values call
@@ -434,8 +440,14 @@ times the bytes read. Each such call is therefore read through a limit
 sized from what it asked for: `entries × 1.5 KiB + 64 KiB`, where
 `entries` is the number of list entries the request allows (1.5 KiB is a
 name or value of up to 1 024 bytes, its JSON, and half as much again; the
-64 KiB cover the envelope). A response that exceeds its limit fails like
-any other answer the tool cannot read.
+64 KiB cover the envelope). On VictoriaMetrics (6b), an entry that holds a
+label value (a focus value, a `name=value` pair, a sampled value) may take
+8 KiB instead: VictoriaMetrics accepts values of up to 4 096 bytes and
+names of up to 256 by default (`-maxLabelValueLen`, `-maxLabelNameLen`).
+The value sample of Mimir (6c) has the same 8 KiB. A response that
+exceeds its limit fails like any other answer the tool cannot read, except
+a label's top values on VictoriaMetrics (6b, step 3), which only leave
+that label without values.
 
 | Call | Entries | Limit at the defaults |
 |---|---|---|
@@ -443,10 +455,11 @@ any other answer the tool cannot read.
 | Global TSDB status (2) | `4 × 10 000`: four lists of the largest `N` | 58.7 MiB |
 | Mimir ranking (3) | `N + 1` | 0.8 MiB at `N` = 500 |
 | Names list (4) | 10 001 | 14.7 MiB |
-| Per-metric TSDB status (6b, steps 1 and 3) | `4 × T + 1` | 0.7 MiB at `T` = 100, 5.9 MiB at 1 000 |
+| Per-metric TSDB status (6b, step 1) | `4 × (T + 1) + 1`, half of them values | 1.9 MiB at `T` = 100, 18.6 MiB at 1 000 |
+| Per-metric TSDB status (6b, step 3) | `4 × T + 1`, half of them values | 1.9 MiB at `T` = 100, 18.6 MiB at 1 000 |
 | Mimir label names (6c, step 1) | `min(T′ + 1, 500)` | 0.2 MiB at `T′` = 100 |
 | Mimir label values (6c, step 2) | `P × (T′ + 1)` | 14.9 MiB at most |
-| Label value sample (6b, 6c) | `S` | 448 KiB at `S` = 256 |
+| Label value sample (6b, 6c) | `S` values | 2.1 MiB at `S` = 256 |
 
 The metadata response is read through 64 MiB, and abandoned once more than
 1 MiB arrives within one family; the series response has its own bounds
@@ -601,10 +614,13 @@ These are all the calls they make
   times on local files.
 - **Comment** (`action/comment.sh`, only with `comment: 'true'` and in a
   run for a pull request):
-  1. `GET /repos/<owner>/<repo>/issues/<number>/comments?per_page=100`,
-     every page of it (`gh api --paginate`), to find the first comment
-     whose body starts with `<!-- cardinalityd-budget-check -->`;
-  2. then either `PATCH /repos/<owner>/<repo>/issues/comments/<id>` of that
+  1. `GET /user` (`gh api user`), to learn the account the token acts as;
+     the job's own token cannot say, and is taken for
+     `github-actions[bot]`;
+  2. `GET /repos/<owner>/<repo>/issues/<number>/comments?per_page=100`,
+     every page of it (`gh api --paginate`), to find the first comment of
+     that account whose body starts with `<!-- cardinalityd-budget-check -->`;
+  3. then either `PATCH /repos/<owner>/<repo>/issues/comments/<id>` of that
      comment, or, when there is none, `POST
      /repos/<owner>/<repo>/issues/<number>/comments`, each with the body
      read from a file.

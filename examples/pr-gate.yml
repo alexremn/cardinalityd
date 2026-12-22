@@ -53,7 +53,10 @@ jobs:
         run: |
           for side in base head; do
             pushd "$side" >/dev/null
-            ./start-service & # ADAPT: placeholder, start the service in the background
+            # ADAPT: placeholder, start the service in the background. It must be
+            # the server's own process (exec it from a script), so that kill below
+            # frees the port before the head side starts.
+            ./start-service &
             service=$!
             ./exercise-service # ADAPT: placeholder, wait until it is up, then run the traffic or tests that emit metrics
             cardinalityd analyze --source scrape --target "$METRICS_URL" --format json >"$GITHUB_WORKSPACE/$side.json"

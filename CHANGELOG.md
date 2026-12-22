@@ -3,6 +3,36 @@
 What changed in each release. The release workflow publishes the section
 of a tag as the notes of its GitHub release.
 
+## [Unreleased]
+
+### Fixed
+
+- VictoriaMetrics: label values of up to 4,096 bytes, the longest it
+  accepts by default (SQL text, URLs), are read whole; values over about
+  1 KiB used to fail their metric, or lose their sample. A server that
+  accepts longer values (a raised `-maxLabelValueLen`) can still exceed a
+  read limit: a label's top values then leave the metric incomplete, with
+  the label's counts and a warning, instead of failing it.
+- VictoriaMetrics: a metric whose label list exactly fills the list asked
+  for (99 labels by default) is no longer marked incomplete with "at least
+  100 labels".
+- A `--config` file that cannot be read exits 1, as `--teams` and
+  `--prices` do, instead of 2.
+- A second Ctrl-C or SIGTERM ends a command that waits for a report on
+  stdin.
+- The Action's pull-request comment says "not judged" when the install or
+  the check failed, instead of keeping the verdict of an earlier run.
+
+### Added
+
+- `analyze` and `top` warn when a JSON report is larger than the 64 MiB
+  that `check`, `diff` and `budget init` read, so `--strict` exits 3.
+
+### Security
+
+- The release image is built by a BuildKit image pinned by digest, not by
+  a moving tag.
+
 ## [0.2.3] - 2026-12-16
 
 ### Changed
@@ -115,6 +145,7 @@ First release.
   windows/amd64, with checksums, and a distroless multi-platform image on
   ghcr.io.
 
+[Unreleased]: https://github.com/alexremn/cardinalityd/compare/v0.2.3...HEAD
 [0.2.3]: https://github.com/alexremn/cardinalityd/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexremn/cardinalityd/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/alexremn/cardinalityd/compare/v0.2.0...v0.2.1
