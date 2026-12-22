@@ -446,3 +446,17 @@ func TestFix_TakesOnlyFlagsThatChangeItsOutput(t *testing.T) {
 		t.Errorf("fix with a misspelt key: exit %d, stderr %q; want a usage error", got.code, got.stderr)
 	}
 }
+
+func TestConfigFileThatCannotBeReadIsAFailureNotAUsageError(t *testing.T) {
+	// Arrange: as for --teams and --prices, a file that cannot be read exits
+	// 1; only its contents can be a usage error.
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+
+	// Act
+	got := run(t, "", nil, "analyze", "--source", "scrape", "--target", "-", "--config", missing)
+
+	// Assert
+	if got.code != ExitError || !strings.Contains(got.stderr, "missing.yaml") {
+		t.Errorf("exit %d, stderr %q; want exit %d naming the file", got.code, got.stderr, ExitError)
+	}
+}

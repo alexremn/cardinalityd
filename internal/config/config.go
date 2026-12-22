@@ -30,7 +30,7 @@ func ApplyFile(path string, flags *pflag.FlagSet, elsewhere ...string) error {
 	}
 	data, err := readFile(path, maxConfigBytes)
 	if err != nil {
-		return fmt.Errorf("config file: %w", err)
+		return UnreadableError{Err: err}
 	}
 	root, err := decodeMapping(data)
 	if err != nil {
@@ -170,6 +170,13 @@ func scalarText(n *yaml.Node) (string, error) {
 		return "", fmt.Errorf("line %d: values of type %s are not supported", n.Line, tag)
 	}
 }
+
+// UnreadableError is a config file that could not be read, or is larger
+// than it may be, as opposed to one whose contents are wrong.
+type UnreadableError struct{ Err error }
+
+func (e UnreadableError) Error() string { return "config file: " + e.Err.Error() }
+func (e UnreadableError) Unwrap() error { return e.Err }
 
 // readFile reads at most limit bytes of the named file. Its errors never
 // contain the content, which may be a credential.

@@ -50,6 +50,9 @@ func (o *options) run(cmd *cobra.Command, streams IO) (report.Report, error) {
 	explicit := map[string]bool{}
 	flags.Visit(func(f *pflag.Flag) { explicit[f.Name] = true })
 	if err := config.ApplyFile(o.configFile, flags, otherCommandsFlags(flags)...); err != nil {
+		if errors.As(err, new(config.UnreadableError)) {
+			return report.Report{}, err
+		}
 		return report.Report{}, usageError{err: err}
 	}
 	o.limitSet = flags.Changed(flagLimit)
