@@ -37,7 +37,7 @@ const (
 	// maxMemoryLimitMiB, 16 TiB, keeps the limit in bytes, and the runtime
 	// limit derived from it, far from overflowing.
 	maxMemoryLimitMiB = 1 << 24
-	maxTopK           = 1000  // VictoriaMetrics refuses a larger topN by default
+	maxTopK           = 1000  // bounds the per-metric lists and their read limits
 	maxAPILimit       = 10000 // Prometheus lists at most this many metrics
 	maxConcurrency    = 64
 	flagLimit         = "limit"
