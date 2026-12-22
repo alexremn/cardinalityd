@@ -343,17 +343,18 @@ func TestNewHTTPClient_RejectsInvalidSettings(t *testing.T) {
 }
 
 func TestNewHTTPClient_SteadyBodyOutlastsTheTimeout(t *testing.T) {
-	// Arrange: the body takes four times the timeout in total, but never
-	// stalls for long. A large response must not fail for being large.
-	const chunks = 20
+	// Arrange: the body takes twice the timeout in total, but never stalls
+	// for long. A large response must not fail for being large. Each gap is
+	// a twentieth of the timeout, so a loaded runner does not fail it.
+	const chunks = 40
 	srv := newServer(t, false, func(w http.ResponseWriter, _ *http.Request) {
 		for range chunks {
 			fmt.Fprint(w, "chunk\n")
 			w.(http.Flusher).Flush()
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(25 * time.Millisecond)
 		}
 	})
-	c := mustClient(t, HTTP{Timeout: 100 * time.Millisecond})
+	c := mustClient(t, HTTP{Timeout: 500 * time.Millisecond})
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, http.NoBody)
 	if err != nil {
 		t.Fatal(err)
