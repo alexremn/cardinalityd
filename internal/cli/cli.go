@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -202,6 +203,30 @@ func printWarnings(w io.Writer, warnings []string) {
 	}
 }
 
+// writeReportJSON prints r's warnings to stderr and writes r as JSON. A
+// document larger than limit, the most check, diff and budget init read,
+// gets a warning of its own first. It returns the warnings written.
+func writeReportJSON(stdout, stderr io.Writer, r report.Report, limit int) ([]string, error) {
+	var buf bytes.Buffer
+	if err := output.WriteJSON(&buf, r); err != nil {
+		return r.Warnings, err
+	}
+	if buf.Len() > limit {
+		r.Warnings = append(slices.Clip(r.Warnings), fmt.Sprintf(
+			"this report is larger than %d MiB, the most check, diff and budget init read; lower --top-k or --limit",
+			limit>>20))
+		buf.Reset()
+		if err := output.WriteJSON(&buf, r); err != nil {
+			return r.Warnings, err
+		}
+	}
+	printWarnings(stderr, r.Warnings)
+	if _, err := stdout.Write(buf.Bytes()); err != nil {
+		return r.Warnings, fmt.Errorf("write JSON: %w", err)
+	}
+	return r.Warnings, nil
+}
+
 // strictly applies --strict once the output is written: a report with
 // warnings or incomplete metrics becomes an incompleteError. A failed write
 // is returned as it is.
@@ -259,8 +284,8 @@ func newAnalyze(streams IO) *cobra.Command {
 				return err
 			}
 			if o.format == formatJSON {
-				printWarnings(streams.Stderr, r.Warnings)
-				return o.strictly(output.WriteJSON(streams.Stdout, r), r.Warnings, r.Metrics)
+				warnings, err := writeReportJSON(streams.Stdout, streams.Stderr, r, report.MaxFileBytes)
+				return o.strictly(err, warnings, r.Metrics)
 			}
 			return o.strictly(report.WriteAnalyze(streams.Stdout, r, o.rows(true)), r.Warnings, r.Metrics)
 		},
@@ -282,8 +307,8 @@ func newTop(streams IO) *cobra.Command {
 				return err
 			}
 			if o.format == formatJSON {
-				printWarnings(streams.Stderr, r.Warnings)
-				return o.strictly(output.WriteJSON(streams.Stdout, r), r.Warnings, r.Metrics)
+				warnings, err := writeReportJSON(streams.Stdout, streams.Stderr, r, report.MaxFileBytes)
+				return o.strictly(err, warnings, r.Metrics)
 			}
 			return o.strictly(report.WriteTop(streams.Stdout, r, o.rows(false)), r.Warnings, r.Metrics)
 		},

@@ -708,6 +708,9 @@ below).
   document has at most 5,000,000 array elements. A report can come from an unprivileged job and be read by a
   privileged one, so what reading it can allocate is bounded. Exceeding a
   limit is an error ([reading reports](docs/BUDGET.md#reading-reports)).
+  `analyze` and `top` add a warning to a JSON report larger than 64 MiB,
+  so `--strict` exits 3 before a later `check` refuses it; a smaller
+  `--top-k` or `--limit` makes it fit.
 - **Budget files:** at most 8 MiB, 20,000 `metrics` rules of which 1,000
   with a `*`, 20,000 waivers, 10,000 owners, 100 `ignore_labels` patterns,
   and 1,000 entries in one `allowed` list or `max_values` mapping;
