@@ -3,7 +3,7 @@
 What changed in each release. The release workflow publishes the section
 of a tag as the notes of its GitHub release.
 
-## [Unreleased]
+## [0.2.5] - 2026-12-22
 
 ### Fixed
 
@@ -155,7 +155,7 @@ First release.
   windows/amd64, with checksums, and a distroless multi-platform image on
   ghcr.io.
 
-[Unreleased]: https://github.com/alexremn/cardinalityd/compare/v0.2.4...HEAD
+[0.2.5]: https://github.com/alexremn/cardinalityd/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/alexremn/cardinalityd/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/alexremn/cardinalityd/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexremn/cardinalityd/compare/v0.2.1...v0.2.2
