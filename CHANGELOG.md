@@ -3,6 +3,16 @@
 What changed in each release. The release workflow publishes the section
 of a tag as the notes of its GitHub release.
 
+## [Unreleased]
+
+### Fixed
+
+- Grafana Mimir: label values of up to 2,048 bytes, the longest it accepts
+  by default, are read whole; an answer with many values over about
+  1.5 KiB used to fail its metric. Many metric names that long no longer
+  fail the ranking: they are skipped with a warning, as names over 1,024
+  bytes are everywhere.
+
 ## [0.2.4] - 2026-12-22
 
 ### Fixed
@@ -145,6 +155,7 @@ First release.
   windows/amd64, with checksums, and a distroless multi-platform image on
   ghcr.io.
 
+[Unreleased]: https://github.com/alexremn/cardinalityd/compare/v0.2.4...HEAD
 [0.2.4]: https://github.com/alexremn/cardinalityd/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/alexremn/cardinalityd/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/alexremn/cardinalityd/compare/v0.2.1...v0.2.2

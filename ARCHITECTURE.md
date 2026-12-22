@@ -279,9 +279,9 @@ Everything read from a network endpoint or a file is untrusted.
   response
   decoded whole is read through a limit sized per call from the list
   entries its request allows (1.5 KiB each, 8 KiB for an entry that holds
-  a label value on VictoriaMetrics or in a sample, plus 64 KiB), so a label
-  value sample is capped at about 2 MiB and a Mimir label values call at
-  about 15 MiB rather than all at 64 MiB: decoding takes several times what is
+  a label value on VictoriaMetrics or in a sample, 4 KiB for one in a Mimir
+  label values answer, plus 64 KiB), so a label value sample is capped at
+  about 2 MiB and a Mimir label values call at about 40 MiB rather than all at 64 MiB: decoding takes several times what is
   read, and the per-metric calls run `--concurrency` at a time. What the
   analysis retains is capped too (`--memory-limit`), and the whole run by
   `--max-duration`.

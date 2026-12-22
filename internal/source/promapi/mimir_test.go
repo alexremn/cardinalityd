@@ -185,6 +185,34 @@ func TestDiscover_MimirRankingLimit(t *testing.T) {
 	}
 }
 
+func TestStream_MimirReadsValuesOfTheLongestItAccepts(t *testing.T) {
+	// Arrange: 8 labels of 100 values of 2,048 bytes each, the longest
+	// Mimir accepts by default (-validation.max-length-label-value).
+	sets := make([]map[string]string, 100)
+	for i := range sets {
+		sets[i] = map[string]string{}
+		for l := range 8 {
+			sets[i]["q"+strconv.Itoa(l)] = strings.Repeat("v", 2044) + strconv.Itoa(1000+i)
+		}
+	}
+	b := newMimir(t)
+	b.metrics = map[string][]map[string]string{"long": sets}
+	f := serve(t, b, nil)
+
+	// Act
+	stats, sink, err := streamModel(t, f, "/prometheus", withTenant("t1"))
+
+	// Assert
+	if err != nil || len(stats.Warnings) != 0 || len(sink.summaries) != 1 {
+		t.Fatalf("Stream = %v, warnings %.300q, %d summaries", err, stats.Warnings, len(sink.summaries))
+	}
+	for _, l := range sink.summaries[0].Labels {
+		if len(l.Top) != 100 {
+			t.Errorf("label %s: %d top values; want 100", l.Name, len(l.Top))
+		}
+	}
+}
+
 // numberedSets returns n label sets with a distinct id.
 func numberedSets(n int) []map[string]string {
 	out := make([]map[string]string, n)

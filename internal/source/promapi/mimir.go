@@ -25,6 +25,11 @@ const (
 	// maxValuesPerRequest bounds the top values one label values request
 	// asks for in all, and so the size of its answer.
 	maxValuesPerRequest = 10000
+	// mimirValueEntryBudget is what one value entry of a label values
+	// answer may take: a value of up to 2,048 bytes, the longest Mimir
+	// accepts by default (-validation.max-length-label-value, which also
+	// bounds metric names), its JSON, and half as much again, rounded up.
+	mimirValueEntryBudget = 4 << 10
 	// mimirDisabled explains a tenant without the cardinality API.
 	mimirDisabled = "Grafana Mimir ranks metrics by size only with its cardinality API, " +
 		"which the per-tenant limit cardinality_analysis_enabled turns on"
@@ -202,8 +207,9 @@ func (s *Source) cardinalityValues(ctx context.Context, sel string, names []stri
 			q.Set("selector", sel)
 		}
 		// Each label: its own entry and at most limit values.
+		readLimit := bodyLimit(len(chunk)) + int64(len(chunk)*limit)*mimirValueEntryBudget
 		resp, err := getObject[cardinalityValues](ctx, s.client,
-			s.client.endpoint(q, "api", "v1", "cardinality", "label_values"), bodyLimit(len(chunk)*(limit+1)))
+			s.client.endpoint(q, "api", "v1", "cardinality", "label_values"), readLimit)
 		if err != nil {
 			return 0, nil, err
 		}

@@ -165,8 +165,8 @@ What the answer leads to:
 
 Cost: computed from the ingesters' in-memory index, not cached by default
 (observed: 1.6 ms and +1.7 MiB for `limit=500` over 114 287 series). The
-response is read through at most `N + 1` list entries' worth of bytes
-(0.8 MiB at 500).
+response is read through at most `N + 1` list entries' worth of bytes,
+`N` of them values (2.0 MiB at 500; see Read limits).
 
 ## 4. Backends that cannot rank metrics by size
 
@@ -421,7 +421,8 @@ Per metric, every cardinality call with `count_method=active`:
 Each top list is cut to `T′` entries and each label values response to `S`,
 even if the server returns more; the label name is escaped as in 6b.
 Step 1 is read through at most `min(T′ + 1, 500)` list entries' worth of
-bytes, step 2 through `P × (T′ + 1)` (at most 14.9 MiB), step 3 through
+bytes, step 2 through `P × (T′ + 1)`, `P × T′` of them values (at most
+39.3 MiB), step 3 through
 `S`.
 
 Cost: steps 1 and 2 read the ingesters' in-memory index for the metric; no
@@ -444,7 +445,10 @@ name or value of up to 1 024 bytes, its JSON, and half as much again; the
 label value (a focus value, a `name=value` pair, a sampled value) may take
 8 KiB instead: VictoriaMetrics accepts values of up to 4 096 bytes and
 names of up to 256 by default (`-maxLabelValueLen`, `-maxLabelNameLen`).
-The value sample of Mimir (6c) has the same 8 KiB. A response that
+The value sample of Mimir (6c) has the same 8 KiB, and a value entry of
+Mimir's label values calls (3, 6c step 2) 4 KiB: Mimir accepts values,
+metric names included, of up to 2 048 bytes by default
+(`-validation.max-length-label-value`). A response that
 exceeds its limit fails like any other answer the tool cannot read, except
 a label's top values on VictoriaMetrics (6b, step 3), which only leave
 that label without values.
@@ -453,12 +457,12 @@ that label without values.
 |---|---|---|
 | Build info (1) | 0 | 64 KiB |
 | Global TSDB status (2) | `4 × 10 000`: four lists of the largest `N` | 58.7 MiB |
-| Mimir ranking (3) | `N + 1` | 0.8 MiB at `N` = 500 |
+| Mimir ranking (3) | `N + 1`, `N` of them values | 2.0 MiB at `N` = 500 |
 | Names list (4) | 10 001 | 14.7 MiB |
 | Per-metric TSDB status (6b, step 1) | `4 × (T + 1) + 1`, half of them values | 1.9 MiB at `T` = 100, 18.6 MiB at 1 000 |
 | Per-metric TSDB status (6b, step 3) | `4 × T + 1`, half of them values | 1.9 MiB at `T` = 100, 18.6 MiB at 1 000 |
 | Mimir label names (6c, step 1) | `min(T′ + 1, 500)` | 0.2 MiB at `T′` = 100 |
-| Mimir label values (6c, step 2) | `P × (T′ + 1)` | 14.9 MiB at most |
+| Mimir label values (6c, step 2) | `P × (T′ + 1)`, `P × T′` of them values | 39.3 MiB at most |
 | Label value sample (6b, 6c) | `S` values | 2.1 MiB at `S` = 256 |
 
 The metadata response is read through 64 MiB, and abandoned once more than
