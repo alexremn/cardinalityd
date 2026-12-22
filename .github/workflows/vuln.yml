@@ -1,0 +1,22 @@
+name: vuln
+# govulncheck on main every week, with the Go toolchain the releases are built
+# with (the Dockerfile's GO_IMAGE): ci.yml runs it on pull requests only, so
+# an advisory published in a quiet week would otherwise go unseen. GitHub
+# notifies whoever last changed the schedule when a scheduled run fails.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1" # Mondays
+
+permissions:
+  contents: read
+
+jobs:
+  vuln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make vuln
