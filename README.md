@@ -880,6 +880,14 @@ live endpoint (the source reads files only), binary protobuf files, and fix
 rules for the Collector, which would be processor configuration in place of
 relabel rules.
 
+## For teams
+
+cardinalityd is free and open source, and it stays that way. If you would
+like help with it, its author offers a fixed-price cardinality audit through
+DoneRight: a read-only run against your backends, ranked fixes with their
+estimated savings, and a budget check set up in one repository.
+See [cardinalityd for teams](https://doneright.dev/for-teams/cardinalityd/).
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
